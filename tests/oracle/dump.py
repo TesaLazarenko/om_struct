@@ -4,7 +4,7 @@
 
 usage: dump.py ODOO OUTPUT [--addons DIR]... [--stub-missing] [--preload PACKAGE]... [--jobs N]
 
-The files in OUTPUT are described in README.md next to this script.
+The files in OUTPUT are described in README.en.md next to this script.
 """
 
 from __future__ import annotations

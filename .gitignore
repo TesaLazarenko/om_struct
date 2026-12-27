@@ -4,6 +4,7 @@
 /python/python/om_struct/*.so
 /python/.venv/
 /python/dist/
+/python/uv.lock
 __pycache__/
 .mypy_cache/
 .pytest_cache/

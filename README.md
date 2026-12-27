@@ -1,40 +1,106 @@
 # om_struct
 
-Структура моделей Odoo з сорців, без запуску Odoo й без бази даних.
+**Українська** | [English](README.en.md)
 
-Бібліотека читає Odoo та ваші каталоги addons і відповідає, з чого складається модель з погляду вибраного модуля: які
-поля й методи вона має, з якими аргументами, хто їх додав або перевизначив і де це у файлах. Наслідування рахується за
-правилами Odoo (`_inherit`, `_inherits`, порядок модулів), а не лише Python.
+Структура моделей Odoo з самих сорців: без запуску Odoo й без бази даних.
 
-Підтримуються Odoo 17.0, 18.0, 19.0 і 20.0. Користуватися можна двома способами: як крейтом Rust і як пакетом Python.
+Модель в Odoo складається з класів, розкиданих по багатьох модулях. `om_struct` читає сорці Odoo й ваші модулі та
+відповідає, що вийде в підсумку:
 
-## Спробувати
+- які поля й методи має модель, якщо дивитися з вибраного модуля;
+- які аргументи приймає метод і з якими параметрами оголошено поле;
+- хто їх додав, хто перевизначив і в якому порядку працює `super()`;
+- у якому файлі й на яких рядках це написано.
+
+Наслідування рахується за правилами Odoo (`_inherit`, `_inherits`, порядок завантаження модулів). Бібліотека придатна
+для лінтерів, плагінів mypy, редакторів, перевірок у CI та генераторів документації.
+
+Підтримуються Odoo 17.0, 18.0, 19.0 і 20.0. Є крейт для Rust і пакет для Python.
+
+## Швидкий старт
+
+Потрібні [Rust](https://rustup.rs) (потрібну версію `rustup` завантажить сам) і сорці Odoo.
 
 ```bash
-cargo run --release --example show -- --odoo /src/odoo --addons /src/my_addons --module my_module sale.order
+git clone https://github.com/TesaLazarenko/om_struct.git
 ```
 
-Команда друкує класи моделі, її поля й методи з усіма визначеннями та місцями у файлах. Останнім словом можна додати
-назву поля чи методу, а з `--source` побачити й код кожного визначення. `/src/odoo` це каталог, у якому лежить пакет
-`odoo`: клон репозиторію або `site-packages`. `--addons` це каталог, у якому лежать модулі, а не сам модуль.
+```bash
+cd om_struct
+```
+
+Хто визначає метод `_prepare_invoice` моделі `sale.order`, якщо дивитися з модуля `sale_stock`:
+
+```bash
+cargo run --release --example show -- --odoo /src/odoo --module sale_stock sale.order _prepare_invoice
+```
+
+```text
+      odoo.addons.sale_stock.models.sale_order.SaleOrder (self)  /src/odoo/addons/sale_stock/models/sale_order.py:304
+      odoo.addons.sale.models.sale_order.SaleOrder (self)  /src/odoo/addons/sale/models/sale_order.py:1417
+```
+
+Перший рядок це визначення, яке викликається. Кожне наступне отримує керування через `super()`.
+
+| Аргумент | Що вказати |
+|---|---|
+| `--odoo` | каталог, у якому лежить пакет `odoo`: клон репозиторію Odoo або `site-packages`. Стандартні модулі додаються самі |
+| `--addons` | каталог, **у якому лежать** ваші модулі, а не сам модуль. Можна повторити кілька разів |
+| `--module` | модуль, з погляду якого відповідати: він сам і все, від чого він залежить |
+| `--source` | надрукувати ще й код кожного визначення |
+| модель | наприклад `sale.order`. Без неї друкується список моделей |
+| поле або метод | без нього друкуються всі класи, поля й методи моделі |
+
+## Python
+
+Потрібен Python 3.10 або новіший, а для збірки ще й Rust.
+
+```bash
+pip install ./python
+```
+
+```python
+from om_struct import Project
+
+project = Project("/src/odoo", ["/src/my_addons"])
+view = project.snapshot().view("sale_stock")
+order = view.model("sale.order")
+
+field = order.field("partner_id")
+print(field.kind, field.comodel)  # many2one res.partner
+print(field.argument("string"))  # Customer
+
+for step in order.method("_prepare_invoice").definitions:
+    print(step.owner.qualified_name, step.extent)  # клас, файл і рядки
+```
+
+Далі: [посібник для Python](python/README.md) з описом усіх об'єктів і готовими прикладами.
 
 ## Rust
+
+Крейт не опубліковано на crates.io, тому залежність указує на репозиторій:
+
+```toml
+[dependencies]
+om_struct = { git = "https://github.com/TesaLazarenko/om_struct.git" }
+```
 
 ```rust,no_run
 use om_struct::{Lookup, Project};
 
 fn main() -> Result<(), om_struct::Error> {
     let snapshot = Project::open("/src/odoo", ["/src/my_addons"])?.snapshot();
-    let view = snapshot.view("my_module")?; // модуль з усіма залежностями
+    let view = snapshot.view("sale_stock")?;
 
     if let Lookup::Found(order) = view.model("sale.order") {
-        match order.member("partner_id") {
-            Lookup::Found(member) => {
-                for step in member.definitions() {
+        match order.method("_prepare_invoice") {
+            Lookup::Found(method) => {
+                println!("{}", method.signature());
+                for step in method.definitions() {
                     println!("{} {}", step.owner().qualified_name(), step.location());
                 }
             }
-            Lookup::Absent => println!("такого немає"),
+            Lookup::Absent => println!("такого методу немає"),
             Lookup::Unknown(gaps) => println!("не можна сказати: {gaps:?}"),
         }
     }
@@ -42,62 +108,73 @@ fn main() -> Result<(), om_struct::Error> {
 }
 ```
 
-Крейт поки не опубліковано, тому залежність указує на репозиторій:
+Опис усіх типів відкриває `cargo doc --open`. Більші приклади лежать в [examples/](examples).
 
-```toml
-om_struct = { git = "<адреса репозиторію>" }
+## З чим ви працюєте
+
+```mermaid
+flowchart LR
+    P["Project<br/>де лежать сорці"] --> S["Snapshot<br/>усі модулі в цю мить"]
+    S --> V["View<br/>що бачить один модуль"]
+    V --> M["Model"]
+    M --> F["Field"]
+    M --> D["Method"]
 ```
 
-## Python
+Той самий `sale.order` у різних модулів різний, тому про модель завжди питають через `View` конкретного модуля.
+`view_all()` показує всі доступні модулі разом.
 
-Пакет `om_struct` лежить у [python/](python/README.md). Потрібен Python 3.10 або новіший, а для збірки ще й Rust.
+## Три відповіді замість двох
 
-```bash
-pip install ./python
-```
+На питання «чи є таке поле, метод або модель» бібліотека дає одну з трьох відповідей:
 
-## Код визначення
+| Rust | Python | Що означає | Що робити |
+|---|---|---|---|
+| `Lookup::Found` | `Status.FOUND` | є | користуватися |
+| `Lookup::Absent` | `Status.ABSENT` | немає | можна показувати помилку |
+| `Lookup::Unknown` | `Status.UNKNOWN` | сказати не можна, причини додано | мовчати або показати причину |
 
-Кожен клас, поле й метод знає свої рядки у файлі й може віддати свій код:
+«Невідомо» буває, коли бракує модуля з `depends`, у файлі синтаксична помилка, назву моделі обчислює код або поле
+могли створити в базі (`x_…`).
 
-```python
-for step in order.method("action_confirm").definitions:
-    extent = step.extent  # None, якщо член додає сама Odoo, як create_uid
-    if extent is not None:
-        print(extent.path, extent.start_line, extent.end_line)
-        print(extent.text())
-```
+## Чого бібліотека не робить
 
-У Rust те саме: `step.extent()` з `start_line()`, `end_line()` і `text()`. Код читається з файла в мить запиту. Якщо
-файл відтоді змінили, буде помилка `ChangedFile`: візьміть новий знімок.
+- Не виводить типів даних: це справа mypy та подібних інструментів.
+- Не читає XML, JavaScript і прав доступу.
+- Не знає, які модулі встановлено в базі: погляд модуля це він сам і його залежності.
+- Не бачить класів, створених у функціях або через `type(…)`.
+- Показує сигнатуру такою, як її написано; декоратор може її змінити.
 
-## Три відповіді
-
-На питання «чи є таке поле, метод або модель» бібліотека відповідає «є», «немає» або «невідомо» з причинами. Показувати
-помилку варто лише на «немає». «Невідомо» буває, коли бракує модуля з `depends`, файл має синтаксичну помилку, назву
-моделі обчислює код тощо.
-
-## Обмеження
-
-- Типи даних не виводяться: це справа mypy та подібних інструментів.
-- XML, JavaScript і права доступу не читаються.
-- Які модулі встановлено, з файлів не видно: погляд модуля це він сам і його залежності.
-- Поля з бази даних (`x_…`) і члени, які додає код під час роботи, дають «невідомо».
-- Сигнатура показана такою, як записана; декоратор може її змінити.
-- Класи, створені у функціях або через `type(…)`, не видно. Повний перелік таких меж є в
-  [архітектурі](docs/architecture.md), розділ 11.
+Рідкісні форми коду, які читаються неточно, перелічено в [архітектурі](docs/architecture.md#11-відомі-межі).
 
 ## Чому цьому можна вірити
 
-Тести складають класи справжньої Odoo 17-20 і порівнюють з ними відповіді бібліотеки: порядок класів, поля, сигнатури
-методів і параметри полів. Те саме зроблено з усіма модулями OCA гілки 19.0. Як це запустити, описано в
-[tests/oracle/README.md](tests/oracle/README.md).
+Тести складають класи **справжньої** Odoo 17-20 і порівнюють їх з відповідями бібліотеки: порядок класів, поля,
+сигнатури методів, параметри полів і рядки у файлах. Те саме зроблено з усіма модулями OCA гілки 19.0. Розбіжностей
+немає, крім кількох названих винятків; числа є в [архітектурі](docs/architecture.md#3-як-це-перевірено).
+
+Перевірялося на Linux. На Windows і macOS бібліотеку ще не запускали.
 
 ## Документація
 
-- [Архітектура](docs/architecture.md): правила Odoo, які відтворює бібліотека, і чому вона влаштована саме так.
-- [План](docs/plan.md): кроки роботи й перевірки, за якими видно, що вони готові.
+| Документ | Про що |
+|---|---|
+| [Посібник для Python](python/README.md) | об'єкти пакета, приклади, часті помилки |
+| [Архітектура](docs/architecture.md) | правила Odoo, які відтворює бібліотека, API для Rust, відомі межі |
+| [Звірка зі справжньою Odoo](tests/oracle/README.md) | як запустити порівняння в себе |
+
+## Розробка
+
+```bash
+cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+```
+
+Тести пакета Python (потрібен [uv](https://docs.astral.sh/uv/)):
+
+```bash
+cd python && uv run pytest
+```
 
 ## Ліцензія
 
-[Apache-2.0](LICENSE).
+[Apache-2.0](LICENSE)

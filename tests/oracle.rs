@@ -3,7 +3,7 @@
 
 //! Compares the library with the structure that the real Odoo builds.
 //!
-//! See `tests/oracle/README.md` for how to prepare the data and run these tests.
+//! See `tests/oracle/README.en.md` for how to prepare the data and run these tests.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Debug;
@@ -515,7 +515,7 @@ fn arguments_match(case: &Case) {
         if name == "google_maps_lang_localization" {
             return;
         }
-        // Another file appends a choice to a list of `base`: a known limit, architecture 11.
+        // Another file appends a choice to a list of `base`: a known limit, see `docs/architecture.en.md`.
         let is_changed_elsewhere = name == "view_mode"
             && model_name == "ir.actions.act_window.view"
             && case.snapshot.module("base_geoengine").is_some();

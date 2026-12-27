@@ -44,7 +44,8 @@ pub use crate::view::{
     View,
 };
 
-/// Compiles the example of the README.
+/// Compiles the examples of the README.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
+#[doc = include_str!("../README.en.md")]
 struct Readme;

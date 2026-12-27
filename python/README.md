@@ -1,71 +1,120 @@
-# om_struct
+# om_struct для Python
 
-Static structure of Odoo models for Python tools: which fields and methods a model has from the point of view of one
-module, with which arguments, who adds or overrides them and where that is written. Odoo is not started and no database
-is needed. Odoo 17.0 to 20.0 is supported.
+**Українська** | [English](README.en.md)
+
+Пакет відповідає, які поля й методи має модель Odoo з погляду вибраного модуля, з якими аргументами, хто їх додав або
+перевизначив і де це написано. Odoo не запускається, база даних не потрібна. Що це за бібліотека й що вона підтримує,
+описано в [головному README](../README.md).
+
+- [Установлення](#установлення)
+- [Перший приклад](#перший-приклад)
+- [Об'єкти пакета](#обєкти-пакета)
+- [Готові приклади](#готові-приклади)
+- [Перш ніж показати помилку](#перш-ніж-показати-помилку)
+- [Винятки](#винятки)
+- [Для інструментів, які запускаються часто](#для-інструментів-які-запускаються-часто)
+
+## Установлення
+
+Потрібен Python 3.10 або новіший, а для збірки ще й [Rust](https://rustup.rs). З клону репозиторію:
+
+```bash
+pip install ./python
+```
+
+Або прямо з GitHub:
+
+```bash
+pip install "git+https://github.com/TesaLazarenko/om_struct.git#subdirectory=python"
+```
+
+## Перший приклад
+
+Перший аргумент `Project` це каталог, у якому лежить пакет `odoo`. Другий це список каталогів, **у яких лежать** ваші
+модулі, а не самі модулі.
 
 ```python
 from om_struct import Project, Status
 
 project = Project("/src/odoo", ["/src/my_addons"])
-view = project.snapshot().view("sale_extra")  # the module with everything it depends on
+view = project.snapshot().view("sale_extra")  # модуль з усіма залежностями
 
-order = view.model("sale.order")  # Model or None
+order = view.model("sale.order")  # Model або None
 if order is not None:
-    field = order.field("partner_id")  # Field or None
+    field = order.field("partner_id")  # Field або None
     if field is not None:
         print(field.kind, field.comodel, field.definitions[0].location)
     method = order.method("action_confirm")
     if method is not None:
         print(method.signature)
-        for step in method.definitions:  # in the order of super()
+        for step in method.definitions:  # у порядку super()
             print(step.owner.qualified_name, step.location)
 
     answer = order.lookup("total_weight")
     if answer.status is Status.ABSENT:
-        print("no such name")
+        print("такої назви немає")
     elif answer.status is Status.UNKNOWN:
-        print("cannot tell:", *answer.gaps)
+        print("не можна сказати:", *answer.gaps)
 ```
 
-`None` only means "not found". `lookup` tells whether that can be trusted: `ABSENT` is an error of the caller, `UNKNOWN`
-means that something which could define the name was not understood, and `gaps` say what.
+`None` означає лише «не знайдено». Чи можна цьому вірити, каже `lookup`:
 
-## The code of a definition
+- `ABSENT`: такої назви немає, звертатися до неї помилка;
+- `UNKNOWN`: щось, що могло б визначити цю назву, прочитати не вдалося; `gaps` пояснюють, що саме.
 
-A class, a field and a method know the lines that they take and can give their text, for example to print it or to pass
-it on. `location` is the place of the name; `extent` is the whole definition with its decorators.
+## Об'єкти пакета
+
+```text
+Project → Snapshot → View → Model → Field, Method, Attribute
+                                      └ definitions → MemberDefinition → owner (Definition), extent, content
+```
+
+| Об'єкт | Що це | Головне в ньому |
+|---|---|---|
+| `Project` | де лежать сорці | `snapshot()`, `refresh()`, `fingerprint(модуль)`, `version` |
+| `Snapshot` | усі модулі в одну мить | `view(модуль)`, `view_all()`, `modules`, `module_of(шлях)`, `definition_of(назва)`, `problems`, `has_changed_files()` |
+| `View` | що бачить один модуль | `model(назва)`, `lookup(назва)`, `models`, `modules`, `gaps`, `fingerprint()` |
+| `Module` | модуль | `name`, `path`, `depends`, `auto_install`, `definitions`, `unavailability` |
+| `Model` | модель, якою її бачить погляд | `field(назва)`, `method(назва)`, `member(назва)`, `lookup(назва)`, `fields`, `methods`, `linearization`, `declared_by`, `kind`, `inherits`, `gaps` |
+| `Field` | поле після злиття всіх визначень | `kind`, `comodel`, `argument(назва)`, `arguments`, `definitions`, `delegation`, `related_field` |
+| `Method` | метод з усіма перевизначеннями | `signature`, `binding`, `definitions` |
+| `Attribute` | атрибут, який не є ні полем, ні методом | `name`, `definitions` |
+| `Definition` | один `class` у файлі | `qualified_name`, `module`, `model`, `inherit`, `members`, `location`, `extent` |
+| `MemberDefinition` | одне визначення поля чи методу | `owner`, `location`, `extent`, `content`, `is_implicit`, `is_computed` |
+| `Signature` | параметри методу | `parameters` (`name`, `kind`, `default`, `annotation`), `returns` |
+
+`location` це місце назви, а `extent` це все визначення з декораторами: `path`, `start_line`, `end_line` і `text()`.
+Пакет має типи, і кожен член описано англійською в докстрингу, тож решту підкаже редактор.
+
+## Готові приклади
+
+### Надрукувати код поля чи методу
 
 ```python
 from om_struct import Model
 
 
 def code(model: Model, name: str) -> str:
-    """Every definition of a member, the one that wins first."""
+    """Усі визначення члена, першим те, що діє."""
     member = model.member(name)
     extents = [step.extent for step in member.definitions] if member is not None else []
-    # `None` stands for members that Odoo adds itself, such as `create_uid`.
+    # `None` мають члени, які додає сама Odoo, наприклад `create_uid`.
     return "\n\n".join(f"# {extent}\n{extent.text()}" for extent in extents if extent)
 ```
 
-The text keeps its indentation, so it can be found in the file again. `textwrap.dedent` mostly removes it, but not when
-a string in the code has lines without indentation. `text()` reads the file when it is called. If the file is not the
-one that the snapshot was made from, it raises `ChangedFileError`: take a new snapshot.
+Текст зберігає свої відступи, тому його можна знову знайти у файлі. `textwrap.dedent` здебільшого їх прибирає, але не
+тоді, коли в коді є рядковий літерал без відступів. `text()` читає файл у мить виклику.
 
-## Before you report a mistake
+### Знайти забутий `depends`
 
-**Look at `snapshot.problems` first.** Broken files, manifests that cannot be read and directories without modules are
-listed there and are not errors. A wrong path in the list of addons is one of them.
-
-**Ask all modules who has the name.** A view sees only `depends`. `view_all()` sees everything, so it knows which module
-is missing there:
+Погляд бачить лише `depends`. `view_all()` бачить усе, тому знає, якого модуля там бракує:
 
 ```python
 from om_struct import View
 
 
 def missing_depends(view: View, name: str) -> list[str]:
-    """Modules that declare a model which the view does not have or only extends."""
+    """Модулі, які оголошують модель, якої погляд не має або лише розширює."""
     model = view.model(name)
     if model is not None and model.declared_by:
         return []
@@ -73,34 +122,89 @@ def missing_depends(view: View, name: str) -> list[str]:
     return [module.name for module in everywhere.declared_by] if everywhere is not None else []
 ```
 
-A model that visible modules only extend is found as well, but its `declared_by` is empty.
+Модель, яку видимі модулі лише розширюють, теж знаходиться, але її `declared_by` порожній.
 
-**Do not trust `ABSENT` in a mixin.** An abstract model may use fields that only the models inheriting it have. The
-library answers for the model that you ask, so skip those with `ModelKind.ABSTRACT` or ask their heirs. The same goes
-for files under `tests/`: Odoo does not load the models that they declare, and the library does not either.
+### Перевірити шлях на зразок `partner_id.country_id.code`
 
-**A value may be `Computed`.** `field.argument("selection")` is a list when the source tells it, also through a constant
-from another file when that file sets it once. What needs running code is a `Computed` with the text of the expression,
-and it may stand inside a list too: `[("draft", Computed)]`.
+```python
+from om_struct import Model, ModelKind, Status, View
 
-**A step of a method may have no `content`.** `method.definitions` has everything that stands under the name. An
-assignment such as `_compute_name = other_function` is neither a field nor a method, so its `content` is `None`.
+RELATIONAL = {"many2one", "one2many", "many2many", "many2one_reference", "reference"}
 
-## What it does not do
 
-- It does not know types of data; that is the work of a type checker.
-- It does not read XML, JavaScript and access rights.
-- Fields created in the database (`x_...`) and members added by running code are not seen; the answer about them is
-  `UNKNOWN`.
-- Classes made inside functions or by `type(...)` and code that patches classes in a loop are not seen.
-- A signature is shown as it is written. A decorator may change what callers really pass.
+def check_path(view: View, model_name: str, path: str) -> str | None:
+    """Що не так зі шляхом полів; `None`, якщо все гаразд або сказати не можна."""
+    names = path.split(".") if path else []
+    for position, name in enumerate(names, 1):
+        model = view.model(model_name)
+        if model is None:
+            return None
+        field = model.field(name)
+        if field is None:
+            return what_is_missing(model, name)
+        if position == len(names):
+            return None
+        if field.kind not in RELATIONAL:
+            return f"{name} of {model_name} does not lead to a model"
+        if not isinstance(field.comodel, str):
+            return None
+        model_name = field.comodel
+    return None
 
-## For tools that run often
 
-`project.fingerprint(module)` looks only at names, sizes and times of files. If it did not change since the last run,
-nothing has to be read. If it did, compare `view.fingerprint()`: it changes only when the structure does, not with
-comments or bodies of methods. Both change with the version of the package, because its answers may. In a long process
-call `project.refresh()` and take a new snapshot; unchanged files are not parsed again.
+def what_is_missing(model: Model, name: str) -> str | None:
+    if model.lookup(name).status is Status.ABSENT:
+        # Домішка може розраховувати на поля моделей, які її успадкують.
+        is_mixin = model.kind is ModelKind.ABSTRACT
+        return None if is_mixin else f"{model.name} has no field {name}"
+    member = model.member(name)
+    if member is None or member.definitions[0].is_computed:
+        return None
+    return f"{name} of {model.name} is not a field"
+```
 
-Neither notices a file that changed without a new size or time, and `project.fingerprint` does not look at modules that
-are imported but missing in `depends`. A process that forks should do so before it starts threads that use a project.
+Повний пробний плагін mypy лежить у [tests/mypy_plugin.py](tests/mypy_plugin.py).
+
+## Перш ніж показати помилку
+
+**Спершу подивіться `snapshot.problems`.** Биті файли, маніфести, які не читаються, і каталоги без модулів потрапляють
+туди, а винятку не дають. Хибний шлях у списку addons теж буде там.
+
+**Не вірте `ABSENT` у домішках.** Абстрактна модель може звертатися до полів, які є лише в моделей, що її успадкують.
+Бібліотека відповідає про ту модель, про яку спитали, тому моделі з `ModelKind.ABSTRACT` пропускайте або питайте про
+нащадків. Те саме з файлами в `tests/`: Odoo не вантажить оголошених там моделей, і бібліотека теж.
+
+**Значення може бути `Computed`.** `field.argument("selection")` це список, коли його видно з сорців, зокрема через
+константу з іншого файла, якщо той задає її один раз. Те, що потребує виконання коду, це `Computed` з текстом виразу, і
+він може стояти й усередині списку: `[("draft", Computed)]`.
+
+**Крок методу може не мати `content`.** У `method.definitions` є все, що стоїть під цією назвою. Присвоєння на зразок
+`_compute_name = other_function` не є ні полем, ні методом, тому його `content` це `None`.
+
+**Сигнатура показана такою, як записана.** Декоратор може змінити те, що насправді передають.
+
+## Винятки
+
+Усі винятки успадковують `OmStructError`.
+
+| Виняток | Коли |
+|---|---|
+| `NotOdooError` | за першим шляхом немає пакета `odoo` |
+| `UnsupportedVersionError` | версія не 17.0, 18.0, 19.0 чи 20.0. Для проміжної, як-от `saas~18.3`, назвіть правила самі: `Project(odoo, addons, version="18.0")` |
+| `UnreadableDirectoryError` | каталог модулів не вдається прочитати |
+| `UnknownModuleError` | `view` отримав назву, якої немає в жодному каталозі |
+| `UnreadableManifestError` | маніфест модуля, який отримав `view`, не читається |
+| `ChangedFileError` | файл змінили після знімка: візьміть новий знімок |
+| `UnreadableFileError` | файл більше не читається |
+
+## Для інструментів, які запускаються часто
+
+- `project.fingerprint(модуль)` дивиться лише на назви, розміри й час зміни файлів. Якщо від минулого запуску він той
+  самий, нічого читати не треба.
+- Якщо змінився, порівняйте `view.fingerprint()`: він інший лише тоді, коли змінилася структура, а не коментар чи тіло
+  методу.
+- Обидва змінюються з версією пакета, бо інакшими можуть стати й відповіді.
+- У довгому процесі викликайте `project.refresh()` і беріть новий знімок; незмінені файли вдруге не розбираються.
+- Жоден відбиток не помічає файла, який змінили без зміни розміру й часу, а `project.fingerprint` не дивиться на модулі,
+  які імпортовано, але не вказано в `depends`.
+- Якщо процес робить `fork`, то це має статися до запуску потоків, які користуються проєктом.
