@@ -45,7 +45,6 @@ FACTS = (
     "company_dependent",
     "groups",
     "copy",
-    "selection",
 )
 
 
@@ -372,9 +371,17 @@ def write_fields(odoo: Odoo, output: Path) -> None:
     for name, model in registry.items():
         for field_name, field in model._fields.items():
             facts = [f"{fact}={plain(getattr(field, fact, None))}" for fact in FACTS]
+            facts.append(f"selection={plain(getattr(last_field(field), 'selection', None))}")
             lines.append("\t".join([name, field_name, field.type, *facts]))
     (output / "fields.tsv").write_text("".join(f"{line}\n" for line in sorted(lines)))
     (output / "field-errors.txt").write_text("".join(f"{line}\n" for line in sorted(errors)))
+
+
+def last_field(field: Any) -> Any:
+    """The field that a chain of related fields ends with: it holds the real choices."""
+    while getattr(field, "related_field", None):
+        field = field.related_field
+    return field
 
 
 def plain(value: Any) -> str:
@@ -382,6 +389,7 @@ def plain(value: Any) -> str:
     if isinstance(value, tuple):
         value = list(value)
     if isinstance(value, list):
+        value = [tuple(item) if isinstance(item, list) else item for item in value]
         is_plain = all(
             isinstance(item, str)
             or (isinstance(item, tuple) and all(isinstance(part, str) for part in item))

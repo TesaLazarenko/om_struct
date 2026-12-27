@@ -39,6 +39,11 @@ class TransientModel(Model):
 const FIELDS: &str = "
 class Field:
     type = None
+    store = True
+    readonly = False
+    required = False
+    copy = True
+    company_dependent = False
 
     def __init__(self, string=None, **kwargs):
         pass
@@ -57,6 +62,12 @@ class Html(Char):
 
 class Datetime(Field):
     type = 'datetime'
+
+class Selection(Field):
+    type = 'selection'
+
+    def __init__(self, selection=None, string=None, **kwargs):
+        pass
 
 class Many2one(Field):
     type = 'many2one'
@@ -122,7 +133,7 @@ impl Sources {
                 )
                 .file(
                     "odoo/odoo/fields/__init__.py",
-                    "from odoo.orm.fields import Char, Datetime, Field, Html, Id, Integer, Many2one\n",
+                    "from odoo.orm.fields import Char, Datetime, Field, Html, Id, Integer, Many2one, Selection\n",
                 )
         };
         sources

@@ -152,10 +152,6 @@ impl MethodFacts {
 /// One field written in a class: `name = fields.Char(...)`.
 #[derive(Clone, Debug)]
 pub struct FieldFacts {
-    #[expect(
-        dead_code,
-        reason = "the merging of arguments compares classes of fields"
-    )]
     pub(crate) class: ClassHandle,
     pub(crate) kind: Name,
     pub(crate) arguments: Vec<Argument>,

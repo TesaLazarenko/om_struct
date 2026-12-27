@@ -6,6 +6,7 @@ use std::fmt;
 use super::{Model, ModelKind, ViewData};
 use crate::gap::{Gap, Lookup};
 use crate::member::{Binding, FieldFacts, MemberContent, MethodFacts, Signature};
+use crate::rules::Version;
 use crate::snapshot::{DefinitionRef, MemberDefinitionRef, ModelName, ModuleRef};
 
 /// A model as the view sees it.
@@ -27,6 +28,15 @@ pub struct Delegation<'v> {
 impl<'v> ModelRef<'v> {
     pub(super) fn new(view: &'v ViewData, model: &'v Model) -> Self {
         Self { view, model }
+    }
+
+    pub(super) fn version(&self) -> Version {
+        self.view.snapshot.version()
+    }
+
+    /// Another model of the same view.
+    pub(super) fn sibling(&self, name: &str) -> Option<Self> {
+        Some(Self::new(self.view, self.view.model(name)?))
     }
 
     /// The name.
@@ -222,10 +232,9 @@ impl<'v> ModelRef<'v> {
             return None;
         }
         passed.push(self.name());
-        let parents = self.inherits().filter_map(|delegation| {
-            let model = self.view.model(delegation.model)?;
-            Some((delegation, Self::new(self.view, model)))
-        });
+        let parents = self
+            .inherits()
+            .filter_map(|delegation| Some((delegation, self.sibling(delegation.model)?)));
         Some(parents.collect())
     }
 }
@@ -241,6 +250,23 @@ pub struct FieldRef<'v> {
 }
 
 impl<'v> FieldRef<'v> {
+    /// The model whose classes define the field.
+    pub(super) fn source(&self) -> ModelRef<'v> {
+        self.source
+    }
+
+    pub(super) fn facts(&self) -> &'v FieldFacts {
+        self.facts
+    }
+
+    /// The same field as its own model sees it.
+    pub(super) fn without_delegation(&self) -> Self {
+        Self {
+            delegation: None,
+            ..*self
+        }
+    }
+
     /// The name.
     #[must_use]
     pub fn name(&self) -> &'v str {

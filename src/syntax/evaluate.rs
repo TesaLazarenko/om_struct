@@ -93,27 +93,42 @@ pub(super) fn call_facts(
 ) -> Option<CallFacts> {
     let callee = dotted_name(&call.func)?;
     let positional = call.arguments.args.iter();
-    let keywords = call.arguments.keywords.iter();
-    let has_unpack = positional.clone().any(Expr::is_starred_expr)
-        || keywords.clone().any(|keyword| keyword.arg.is_none());
+    let mut has_unpack = positional.clone().any(Expr::is_starred_expr);
     let positional = positional
         .take_while(|argument| !argument.is_starred_expr())
         .map(|argument| Argument {
             name: None,
             value: evaluate(source, argument, scope),
         });
-    let keywords = keywords.filter_map(|keyword| {
-        let name = keyword.arg.as_ref()?.as_str().into();
-        Some(Argument {
-            name: Some(name),
-            value: evaluate(source, &keyword.value, scope),
-        })
-    });
+    let mut arguments: Vec<_> = positional.collect();
+    for keyword in &call.arguments.keywords {
+        let value = evaluate(source, &keyword.value, scope);
+        if let Some(name) = &keyword.arg {
+            let name = Some(name.as_str().into());
+            arguments.push(Argument { name, value });
+        } else if let Some(unpacked) = named_arguments(value) {
+            arguments.extend(unpacked);
+        } else {
+            has_unpack = true;
+        }
+    }
     Some(CallFacts {
         callee,
-        arguments: positional.chain(keywords).collect(),
+        arguments,
         has_unpack,
     })
+}
+
+/// The arguments that `**{'name': value}` passes, if the dictionary is known.
+fn named_arguments(value: Value) -> Option<Vec<Argument>> {
+    let Value::Dict(items) = value else {
+        return None;
+    };
+    let arguments = items.into_iter().map(|(key, value)| {
+        let name = Some(key.as_str()?.into());
+        Some(Argument { name, value })
+    });
+    arguments.collect()
 }
 
 struct Evaluator<'s, 't> {

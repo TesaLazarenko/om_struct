@@ -22,6 +22,9 @@ pub enum Version {
 /// The fields that keep who changed a record and when.
 const LOG_FIELDS: [&str; 4] = ["create_uid", "create_date", "write_uid", "write_date"];
 
+/// Parameters of a field that always have a value, at least the one of the field class.
+pub(crate) const FLAGS: [&str; 5] = ["store", "readonly", "required", "copy", "company_dependent"];
+
 /// A field that Odoo adds to a class by itself.
 pub(crate) struct ImplicitField {
     pub(crate) name: &'static str,
@@ -208,6 +211,46 @@ impl Version {
             class,
             arguments,
             replaces: false,
+        }
+    }
+
+    /// The value of a parameter as `Field._get_attrs` decides: the one that is `written` in the
+    /// definitions or the one that Odoo derives from other parameters.
+    pub(crate) fn field_argument<'f>(
+        self,
+        field: &str,
+        argument: &str,
+        written: &impl Fn(&str) -> Option<&'f Value>,
+    ) -> Option<Value> {
+        let is_given = |name| written(name).is_some_and(|value| value.truth() != Some(false));
+        let is_true = |name| written(name).and_then(Value::truth) == Some(true);
+        let is_related = is_given("related");
+        let is_computed = is_given("compute") && !(self >= Self::V20 && is_related);
+        let is_company_dependent = is_given("company_dependent");
+        // `base_sparse_field` keeps such fields inside another one.
+        let is_sparse = is_given("sparse");
+        let derived = match argument {
+            "store" => (is_computed || is_related).then_some(false),
+            "readonly" if is_computed => Some(!is_given("inverse")),
+            "readonly" => is_related.then_some(true),
+            "copy" => {
+                let is_editable =
+                    is_true("store") && written("readonly").and_then(Value::truth) == Some(false);
+                let is_reset = field == "state"
+                    || is_related
+                    || is_company_dependent
+                    || is_sparse
+                    || (is_computed && !is_editable);
+                is_reset.then_some(false)
+            }
+            _ => None,
+        };
+        match argument {
+            "store" if is_sparse || (self == Self::V17 && is_company_dependent) => {
+                Some(Value::Bool(false))
+            }
+            "compute" if self >= Self::V20 && is_related => None,
+            _ => written(argument).cloned().or(derived.map(Value::Bool)),
         }
     }
 

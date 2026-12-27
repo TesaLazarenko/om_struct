@@ -1,8 +1,10 @@
 //! Models as one set of modules sees them.
 
+mod arguments;
 mod assemble;
 mod gaps;
 mod refs;
+mod selection;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

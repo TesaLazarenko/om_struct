@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use om_struct::{
-    Binding, Gap, Lookup, MemberContent, ModelKind, ModelName, ModelRef, ModuleRef, ParameterKind,
-    Problem, Project, Signature, Snapshot, Unavailability, Value, View,
+    Binding, FieldRef, Gap, Lookup, MemberContent, ModelKind, ModelName, ModelRef, ModuleRef,
+    ParameterKind, Problem, Project, Signature, Snapshot, Unavailability, Value, View,
 };
 
 const ALL: &str = "*";
@@ -37,6 +37,12 @@ impl Differences {
         }
     }
 
+    /// `OM_STRUCT_SHOW=1000` prints more than the first differences.
+    fn shown() -> usize {
+        let wanted = std::env::var("OM_STRUCT_SHOW").ok();
+        wanted.and_then(|text| text.parse().ok()).unwrap_or(15)
+    }
+
     fn finish(self, what: &str) {
         println!(
             "{what}: {} checked, {} differ",
@@ -44,7 +50,12 @@ impl Differences {
             self.found.len()
         );
         assert!(self.checked > 0, "nothing was compared");
-        let shown: Vec<_> = self.found.iter().take(15).map(String::as_str).collect();
+        let shown: Vec<_> = self
+            .found
+            .iter()
+            .take(Self::shown())
+            .map(String::as_str)
+            .collect();
         assert!(
             self.found.is_empty(),
             "{} differences:\n{}",
@@ -451,6 +462,109 @@ fn nothing_known_is_absent(case: &Case) {
     differences.finish("members of BaseModel");
 }
 
+/// Odoo puts its own functions where a field follows another one or lives in a special column, and
+/// Odoo 20 marks copies of names.
+fn is_own_function(field: &FieldRef<'_>, argument: &str, odoo: &str) -> bool {
+    let is_related = field.argument("related").is_some();
+    let is_special = is_related
+        || field.argument(argument).is_none()
+        || field.argument("sparse").is_some()
+        || field.argument("company_dependent") == Some(Value::Bool(true));
+    let is_function = matches!(argument, "compute" | "inverse" | "search") && is_special;
+    odoo == "?"
+        && (is_function || (argument == "copy" && matches!(field.name(), "name" | "x_name")))
+}
+
+/// The final parameters of all fields when every module is installed.
+fn arguments_match(case: &Case) {
+    let lines = case.lines("fields.tsv");
+    let view = case.snapshot.view_all();
+    let computed = AtomicUsize::new(0);
+    let not_set_up: BTreeSet<_> = case
+        .lines("errors.txt")
+        .into_iter()
+        .filter_map(|line| {
+            let (model, _) = line[1].strip_prefix("setup of ")?.split_once(':')?;
+            Some(model.to_owned())
+        })
+        .collect();
+    let differences = in_parallel(&lines, |line, differences| {
+        let [model_name, name, _, odoo @ ..] = &line[..] else {
+            panic!("unexpected line {line:?}");
+        };
+        // `spec_driven_model` of OCA changes where the fields of these models lead to.
+        if not_set_up.contains(model_name) || model_name.starts_with("nfe.40.") {
+            return;
+        }
+        let Lookup::Found(model) = view.model(model_name) else {
+            return;
+        };
+        let mut gaps = model.gaps();
+        gaps.retain(|gap| !matches!(gap, Gap::PatchedRegistry { .. }));
+        if !gaps.is_empty() {
+            return;
+        }
+        let Lookup::Found(field) = model.field(name) else {
+            differences.check(|| format!("{model_name}.{name}"), &"no field", &"a field");
+            return;
+        };
+        // Its choices have one key twice, and Odoo 19 keeps both only in one of the two models.
+        if name == "google_maps_lang_localization" {
+            return;
+        }
+        for fact in odoo {
+            let (argument, odoo) = fact.split_once('=').unwrap();
+            let ours = field.argument(argument).unwrap_or(Value::None);
+            if !ours.is_literal() || (ours == Value::None && field.has_unpack()) {
+                computed.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
+            if is_own_function(&field, argument, odoo) {
+                continue;
+            }
+            differences.check(
+                || format!("{argument} of {model_name}.{name}"),
+                &&*ours.to_string(),
+                &odoo,
+            );
+        }
+    });
+    println!("{} parameters are computed", computed.into_inner());
+    differences.finish("arguments");
+}
+
+/// Methods that fields of Odoo itself name although nobody defines them.
+const MISSING_IN_ODOO: [&str; 3] = [
+    "_compute_skill_id",
+    "_compute_skill_level_id",
+    "_inverse_phone_number",
+];
+
+/// Methods and fields that parameters of fields name do exist.
+fn targets_exist(case: &Case) {
+    let view = case.snapshot.view_all();
+    let mut differences = Differences::default();
+    for model in view.models().filter(|model| model.gaps().is_empty()) {
+        for field in model.fields().filter(|field| field.delegation().is_none()) {
+            let what = |name: &str| format!("{name} of {}.{}", model.name(), field.name());
+            for name in ["compute", "inverse", "search"] {
+                if let Some(Value::Str(method)) = field.argument(name)
+                    && !MISSING_IN_ODOO.contains(&&*method)
+                {
+                    let exists = matches!(model.member(&method), Lookup::Found(_));
+                    differences.check(|| format!("{}: {method}", what(name)), &exists, &true);
+                }
+            }
+            let related = field.argument("related");
+            if let Some(Value::Str(_) | Value::List(_) | Value::Tuple(_)) = related {
+                let exists = field.related_field().is_some();
+                differences.check(|| what("related"), &exists, &true);
+            }
+        }
+    }
+    differences.finish("targets");
+}
+
 /// Every location points at the name that it stands for.
 fn locations_match(case: &Case) {
     let mut files: HashMap<PathBuf, String> = HashMap::new();
@@ -533,6 +647,18 @@ macro_rules! compare_with_odoo {
 
             #[test]
             #[ignore = "needs the sources of Odoo"]
+            fn arguments() {
+                arguments_match(&Case::new($version));
+            }
+
+            #[test]
+            #[ignore = "needs the sources of Odoo"]
+            fn targets() {
+                targets_exist(&Case::new($version));
+            }
+
+            #[test]
+            #[ignore = "needs the sources of Odoo"]
             fn locations() {
                 locations_match(&Case::new($version));
             }
@@ -609,6 +735,12 @@ fn oca_classes() {
 #[ignore = "needs the sources of Odoo and OCA"]
 fn oca_models() {
     models_match(&oca());
+}
+
+#[test]
+#[ignore = "needs the sources of Odoo and OCA"]
+fn oca_arguments() {
+    arguments_match(&oca());
 }
 
 #[test]

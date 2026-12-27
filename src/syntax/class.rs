@@ -14,8 +14,8 @@ use crate::member::{Binding, Decorator, MethodFacts, Parameter, ParameterKind, S
 use crate::text::Name;
 use crate::value::Value;
 
-/// Attributes that decide which model a class builds, and `type` of field classes.
-const BUILDING_ATTRIBUTES: [&str; 9] = [
+/// Attributes that decide which model a class builds, and defaults of field classes.
+const KEPT_ATTRIBUTES: [&str; 14] = [
     "_name",
     "_inherit",
     "_inherits",
@@ -25,6 +25,11 @@ const BUILDING_ATTRIBUTES: [&str; 9] = [
     "_log_access",
     "_register",
     "type",
+    "store",
+    "readonly",
+    "required",
+    "copy",
+    "company_dependent",
 ];
 
 pub(super) fn class_facts(
@@ -41,7 +46,7 @@ pub(super) fn class_facts(
     };
     body.collect(&class.body);
     let bases = class.arguments.iter().flat_map(|arguments| &arguments.args);
-    let attributes = BUILDING_ATTRIBUTES
+    let attributes = KEPT_ATTRIBUTES
         .into_iter()
         .filter_map(|name| body.names.remove_entry(name))
         .collect();
