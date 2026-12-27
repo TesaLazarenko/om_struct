@@ -19,11 +19,11 @@ What the library is and what it supports is described in the [main README](../RE
 Python 3.10 or newer is required. One file suits all these versions of Python, so choose it by your system on the page of
 [releases](https://github.com/TesaLazarenko/om_struct/releases) (releases after `v0.3.2` have the files):
 
-| System | The name of the file ends with |
+| System | The name of the file has |
 |---|---|
-| Linux, Intel or AMD | `manylinux_2_17_x86_64.whl` |
-| Linux, ARM | `manylinux_2_17_aarch64.whl` |
-| macOS, Apple Silicon and Intel | `universal2.whl` |
+| Linux, Intel or AMD | `manylinux_2_17_x86_64` |
+| Linux, ARM | `manylinux_2_17_aarch64` |
+| macOS, Apple Silicon and Intel | `universal2` |
 
 ```bash
 pip install ./downloaded-file.whl

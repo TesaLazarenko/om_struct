@@ -19,11 +19,11 @@
 Потрібен Python 3.10 або новіший. Один файл підходить для всіх цих версій Python, тож виберіть його за системою на
 сторінці [випусків](https://github.com/TesaLazarenko/om_struct/releases) (файли є у випусках після `v0.3.2`):
 
-| Система | Закінчення назви файла |
+| Система | Що є в назві файла |
 |---|---|
-| Linux, Intel або AMD | `manylinux_2_17_x86_64.whl` |
-| Linux, ARM | `manylinux_2_17_aarch64.whl` |
-| macOS, Apple Silicon та Intel | `universal2.whl` |
+| Linux, Intel або AMD | `manylinux_2_17_x86_64` |
+| Linux, ARM | `manylinux_2_17_aarch64` |
+| macOS, Apple Silicon та Intel | `universal2` |
 
 ```bash
 pip install ./завантажений-файл.whl
