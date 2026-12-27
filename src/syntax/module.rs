@@ -1,5 +1,6 @@
 //! Statements of a module.
 
+use std::slice;
 use std::sync::Arc;
 
 use ruff_python_ast::{
@@ -10,7 +11,7 @@ use rustc_hash::FxHashMap;
 
 use super::bindings::Bindings;
 use super::class::{class_facts, content_of};
-use super::evaluate::{Scope, Source, dotted_name, evaluate};
+use super::evaluate::{Source, dotted_name, evaluate};
 use super::facts::{ClassFacts, Condition, Statement, Step, WrittenContent, WrittenMember};
 use super::names::{Names, assigned, branches};
 use crate::text::{Name, Place};
@@ -20,7 +21,7 @@ pub(super) fn steps(source: &Source<'_>, body: &[Stmt], bindings: &Bindings<'_>)
     let mut module = ModuleBody {
         source,
         bindings,
-        names: Names::new(bindings),
+        names: Names::new(bindings, None),
         contents: FxHashMap::default(),
         classes: FxHashMap::default(),
         conditions: Vec::new(),
@@ -59,11 +60,12 @@ impl ModuleBody<'_, '_> {
                 Stmt::FunctionDef(function) => self.rebind(function.name.as_str()),
                 Stmt::Assign(assignment) => self.assignment(assignment),
                 Stmt::AnnAssign(assignment) => {
-                    self.assign(&assignment.target, assignment.value.as_deref());
+                    let target = slice::from_ref(&*assignment.target);
+                    self.assign(target, assignment.value.as_deref());
                 }
                 Stmt::AugAssign(assignment) => {
                     let is_certain = self.conditions.is_empty();
-                    self.names.add(self.source, assignment, None, is_certain);
+                    self.names.add(self.source, assignment, is_certain);
                 }
                 Stmt::Expr(statement) => {
                     if let Expr::Call(call) = &*statement.value {
@@ -76,6 +78,9 @@ impl ModuleBody<'_, '_> {
     }
 
     fn compound(&mut self, statement: &Stmt) {
+        if matches!(statement, Stmt::For(_) | Stmt::While(_) | Stmt::Match(_)) {
+            self.names.forget_set_by(statement);
+        }
         match statement {
             Stmt::If(branch) => {
                 for body in branches(self.source, branch) {
@@ -92,11 +97,11 @@ impl ModuleBody<'_, '_> {
                     .items
                     .iter()
                     .filter_map(|item| item.optional_vars.as_ref());
-                targets.for_each(|target| self.assign(target, None));
+                targets.for_each(|target| self.assign(slice::from_ref(&**target), None));
                 self.collect(&block.body);
             }
             Stmt::For(block) => {
-                self.assign(&block.target, None);
+                self.assign(slice::from_ref(&*block.target), None);
                 self.collect_when(Condition::Perhaps, &block.body);
             }
             Stmt::While(block) => self.collect_when(Condition::Perhaps, &block.body),
@@ -175,12 +180,11 @@ impl ModuleBody<'_, '_> {
         if let Expr::Call(call) = &*assignment.value {
             self.call(call);
         }
-        for target in &assignment.targets {
-            match target {
-                Expr::Attribute(attribute) => self.set_attribute(attribute, assignment),
-                _ => self.assign(target, Some(&assignment.value)),
-            }
+        let attributes = assignment.targets.iter();
+        for attribute in attributes.filter_map(Expr::as_attribute_expr) {
+            self.set_attribute(attribute, assignment);
         }
+        self.assign(&assignment.targets, Some(&assignment.value));
     }
 
     fn set_attribute(&mut self, attribute: &ExprAttribute, assignment: &StmtAssign) {
@@ -193,23 +197,16 @@ impl ModuleBody<'_, '_> {
         }
     }
 
-    fn scope(&self) -> Scope<'_> {
-        Scope {
-            body: None,
-            module: Some(self.names.values()),
-        }
-    }
-
     /// Every target gets its value; `None` when only code knows it.
-    fn assign(&mut self, target: &Expr, value: Option<&Expr>) {
-        for (name, value) in assigned(target, value) {
+    fn assign(&mut self, targets: &[Expr], value: Option<&Expr>) {
+        let pairs = targets.iter().flat_map(|target| assigned(target, value));
+        let pairs = pairs.map(|(name, value)| (name, value.map(|value| self.read(value))));
+        for (name, value) in pairs.collect::<Vec<_>>() {
             let name = name.id.as_str();
-            let Some(value) = value else {
+            let Some((value, known, content)) = value else {
                 self.rebind(name);
                 continue;
             };
-            let known = evaluate(self.source, value, self.scope());
-            let content = content_of(self.source, value, &known, self.scope());
             self.classes.remove(name);
             self.contents.insert(name.into(), content);
             let is_certain = self.conditions.is_empty();
@@ -222,6 +219,12 @@ impl ModuleBody<'_, '_> {
                 None => self.constant(name),
             });
         }
+    }
+
+    fn read<'e>(&self, value: &'e Expr) -> (&'e Expr, Value, WrittenContent) {
+        let known = evaluate(self.source, value, self.names.scope());
+        let content = content_of(self.source, value, &known, self.names.scope());
+        (value, known, content)
     }
 
     /// What other files get when they import the name.
@@ -241,10 +244,7 @@ impl ModuleBody<'_, '_> {
         let assigned = value
             .as_name_expr()
             .and_then(|name| self.contents.get(name.id.as_str()));
-        assigned.cloned().unwrap_or_else(|| {
-            let known = evaluate(self.source, value, self.scope());
-            content_of(self.source, value, &known, self.scope())
-        })
+        assigned.cloned().unwrap_or_else(|| self.read(value).2)
     }
 
     /// A call may add members to the classes of this file that it receives.
@@ -254,7 +254,7 @@ impl ModuleBody<'_, '_> {
             let Some(owner) = dotted_name(owner) else {
                 return;
             };
-            let known = evaluate(self.source, name, self.scope());
+            let known = evaluate(self.source, name, self.names.scope());
             let member = known.as_str().map(Name::from);
             let place = self.source.place(name.range(), call.range());
             self.set_member(&owner, member.as_ref(), place, value);
@@ -279,7 +279,7 @@ impl ModuleBody<'_, '_> {
     /// Notes an import that may bring models: anything but a written name of an outside package.
     fn dynamic_import(&mut self, call: &ExprCall) {
         let path = call.arguments.args.first();
-        let path = path.map(|path| evaluate(self.source, path, self.scope()));
+        let path = path.map(|path| evaluate(self.source, path, self.names.scope()));
         let is_outside = path
             .as_ref()
             .and_then(|path| path.as_str())

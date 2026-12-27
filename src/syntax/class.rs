@@ -1,5 +1,6 @@
 //! Class bodies.
 
+use std::slice;
 use std::sync::Arc;
 
 use ruff_python_ast::visitor::{Visitor, walk_expr, walk_stmt};
@@ -42,8 +43,7 @@ pub(super) fn class_facts(
     let mut body = ClassBody {
         source,
         class_name: class.name.as_str(),
-        module_names,
-        names: Names::new(bindings),
+        names: Names::new(bindings, Some(module_names)),
         is_certain: true,
         members: Vec::new(),
         has_runtime_members: !class.decorator_list.is_empty(),
@@ -87,7 +87,6 @@ fn mangled(class_name: &str, name: &str) -> Name {
 struct ClassBody<'s, 't> {
     source: &'s Source<'t>,
     class_name: &'s str,
-    module_names: &'s FxHashMap<Name, Value>,
     names: Names<'s>,
     /// False in a branch that may not run.
     is_certain: bool,
@@ -101,23 +100,20 @@ impl ClassBody<'_, '_> {
             match statement {
                 Stmt::FunctionDef(function) => self.method(function),
                 Stmt::Assign(assignment) => {
-                    for target in &assignment.targets {
-                        self.assign(target, Some(&assignment.value), assignment.range());
-                    }
+                    let value = Some(&*assignment.value);
+                    self.assign(&assignment.targets, value, assignment.range());
                 }
                 Stmt::AnnAssign(assignment) => {
                     if assignment.value.is_some() {
                         self.assign(
-                            &assignment.target,
+                            slice::from_ref(&*assignment.target),
                             assignment.value.as_deref(),
                             assignment.range(),
                         );
                     }
                 }
                 Stmt::AugAssign(assignment) => {
-                    let module = Some(self.module_names);
-                    self.names
-                        .add(self.source, assignment, module, self.is_certain);
+                    self.names.add(self.source, assignment, self.is_certain);
                 }
                 Stmt::ClassDef(class) => {
                     let place = self.source.place(class.name.range(), class.range());
@@ -131,7 +127,10 @@ impl ClassBody<'_, '_> {
                 }
                 Stmt::Try(block) => self.attempt(block),
                 Stmt::Pass(_) => {}
-                _ => self.has_runtime_members = true,
+                _ => {
+                    self.has_runtime_members = true;
+                    self.names.forget_set_by(statement);
+                }
             }
         }
     }
@@ -159,13 +158,6 @@ impl ClassBody<'_, '_> {
         self.has_runtime_members |= text.contains("locals()") || text.contains("vars()");
     }
 
-    fn scope(&self) -> Scope<'_> {
-        Scope {
-            body: Some(self.names.values()),
-            module: Some(self.module_names),
-        }
-    }
-
     fn push(&mut self, name: &str, place: Place, content: WrittenContent) {
         self.members.push(WrittenMember {
             name: mangled(self.class_name, name),
@@ -175,20 +167,20 @@ impl ClassBody<'_, '_> {
     }
 
     /// `statement` is the range of the whole assignment.
-    fn assign(&mut self, target: &Expr, value: Option<&Expr>, statement: TextRange) {
-        if target.is_subscript_expr() {
+    fn assign(&mut self, targets: &[Expr], value: Option<&Expr>, statement: TextRange) {
+        for target in targets.iter().filter(|target| target.is_subscript_expr()) {
             self.note_namespace(target.range());
         }
-        for (target, value) in assigned(target, value) {
+        let pairs = targets.iter().flat_map(|target| assigned(target, value));
+        let pairs = pairs.map(|(target, value)| (target, value.map(|value| self.read(value))));
+        for (target, value) in pairs.collect::<Vec<_>>() {
             let name = target.id.as_str();
             let place = self.source.place(target.range(), statement);
-            let Some(value) = value else {
+            let Some((value, known, content)) = value else {
                 self.names.forget(name);
                 self.push(name, place, WrittenContent::Computed);
                 continue;
             };
-            let known = evaluate(self.source, value, self.scope());
-            let content = content_of(self.source, value, &known, self.scope());
             self.names.set(name, known, self.is_certain);
             self.push(name, place, content);
             if name == "__slots__" {
@@ -197,9 +189,15 @@ impl ClassBody<'_, '_> {
         }
     }
 
+    fn read<'e>(&self, value: &'e Expr) -> (&'e Expr, Value, WrittenContent) {
+        let known = evaluate(self.source, value, self.names.scope());
+        let content = content_of(self.source, value, &known, self.names.scope());
+        (value, known, content)
+    }
+
     /// Adds the attributes of records that `__slots__` names.
     fn slots(&mut self, value: &Expr, statement: TextRange) {
-        let names = items(value).unwrap_or(std::slice::from_ref(value));
+        let names = items(value).unwrap_or(slice::from_ref(value));
         for name in names.iter().filter_map(Expr::as_string_literal_expr) {
             let place = self.source.place(name.range(), statement);
             self.push(name.value.to_str(), place, WrittenContent::Attribute);

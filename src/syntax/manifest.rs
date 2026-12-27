@@ -2,7 +2,7 @@
 
 use ruff_python_ast::{Expr, Stmt};
 
-use super::evaluate::{Scope, Source, evaluate};
+use super::evaluate::{Scope, Source, evaluate, evaluate_literal};
 use super::facts::{AutoInstall, ManifestFacts, SyntaxProblem};
 use super::parsed;
 use crate::text::Name;
@@ -18,7 +18,7 @@ pub(crate) fn parse_manifest(text: &str) -> Result<ManifestFacts, SyntaxProblem>
     let [Stmt::Expr(statement)] = &**module.suite() else {
         return Err(not_a_dictionary());
     };
-    match evaluate(&source, &statement.value, Scope::default()) {
+    match evaluate_literal(&source, &statement.value) {
         Value::Dict(items) => manifest_facts(&items),
         _ => Err(not_a_dictionary()),
     }

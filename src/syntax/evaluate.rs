@@ -91,7 +91,22 @@ pub(super) fn dotted_name(expression: &Expr) -> Option<Name> {
 }
 
 pub(super) fn evaluate(source: &Source<'_>, expression: &Expr, scope: Scope<'_>) -> Value {
-    Evaluator { source, scope }.value(expression, 0)
+    let evaluator = Evaluator {
+        source,
+        scope,
+        unpacks: true,
+    };
+    evaluator.value(expression, 0)
+}
+
+/// The value in a file that is not run but read by `ast.literal_eval`: it refuses `*`.
+pub(super) fn evaluate_literal(source: &Source<'_>, expression: &Expr) -> Value {
+    let evaluator = Evaluator {
+        source,
+        scope: Scope::default(),
+        unpacks: false,
+    };
+    evaluator.value(expression, 0)
 }
 
 /// The facts of a call of a dotted name; `None` for calls of anything else.
@@ -147,6 +162,8 @@ fn named_arguments(value: Value) -> Option<Vec<Argument>> {
 struct Evaluator<'s, 't> {
     source: &'s Source<'t>,
     scope: Scope<'s>,
+    /// Whether `*` in a list is followed.
+    unpacks: bool,
 }
 
 impl Evaluator<'_, '_> {
@@ -202,15 +219,35 @@ impl Evaluator<'_, '_> {
 
     /// The values of the items, or `None` when a starred item hides how many there are.
     fn items(&self, items: &[Expr], depth: u32) -> Option<Vec<Value>> {
-        if items.iter().any(Expr::is_starred_expr) {
-            return None;
+        let mut values = Vec::with_capacity(items.len());
+        for item in items {
+            match item {
+                Expr::Starred(_) if !self.unpacks => return None,
+                Expr::Starred(starred) => values.extend(self.unpacked(&starred.value, depth + 1)?),
+                _ => values.push(self.value(item, depth + 1)),
+            }
         }
-        Some(
-            items
-                .iter()
-                .map(|item| self.value(item, depth + 1))
-                .collect(),
-        )
+        Some(values)
+    }
+
+    /// What `*expression` adds to a list: the items of a known list, or the pairs of a known
+    /// dictionary for `*expression.items()`.
+    fn unpacked(&self, expression: &Expr, depth: u32) -> Option<Vec<Value>> {
+        if let Some(owner) = owner_of_items(expression) {
+            let Value::Dict(pairs) = self.value(owner, depth) else {
+                return None;
+            };
+            let pairs = pairs.into_iter();
+            return Some(
+                pairs
+                    .map(|(key, value)| Value::Tuple(vec![key, value]))
+                    .collect(),
+            );
+        }
+        match self.value(expression, depth) {
+            Value::List(items) | Value::Tuple(items) => Some(items),
+            _ => None,
+        }
     }
 
     fn dict(&self, dict: &ExprDict, expression: &Expr, depth: u32) -> Value {
@@ -225,6 +262,13 @@ impl Evaluator<'_, '_> {
             .collect::<Option<Vec<_>>>()
             .map_or_else(|| self.computed(expression), Value::Dict)
     }
+}
+
+/// The `owner` of a call `owner.items()`.
+fn owner_of_items(expression: &Expr) -> Option<&Expr> {
+    let call = expression.as_call_expr()?;
+    let method = call.func.as_attribute_expr()?;
+    (method.attr.as_str() == "items" && call.arguments.is_empty()).then_some(&*method.value)
 }
 
 /// `left + right` of texts, lists and tuples.

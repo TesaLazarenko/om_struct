@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use ruff_python_ast::visitor::{Visitor, walk_except_handler, walk_expr, walk_pattern, walk_stmt};
-use ruff_python_ast::{Alias, ExceptHandler, Expr, Pattern, Stmt};
+use ruff_python_ast::{Alias, ExceptHandler, Expr, ExprName, Pattern, Stmt};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::evaluate::MAX_DEPTH;
@@ -35,6 +35,8 @@ pub(super) struct Bindings<'s> {
     counts: FxHashMap<&'s str, u32>,
     /// Names that the bodies of classes set.
     of_classes: Vec<&'s str>,
+    /// Where the names of the current class start in `of_classes`.
+    class_start: usize,
     changed: FxHashSet<&'s str>,
     /// How many `from … import *` there are.
     pub(super) stars: u32,
@@ -50,6 +52,11 @@ impl<'s> Bindings<'s> {
         let mut found = Self::default();
         found.visit_body(body);
         found
+    }
+
+    /// The names that the statements set, without those of class bodies.
+    pub(super) fn names(&self) -> impl Iterator<Item = &'s str> {
+        self.counts.keys().copied()
     }
 
     /// Whether something changes the value of the name in place.
@@ -81,6 +88,15 @@ impl<'s> Bindings<'s> {
         }
     }
 
+    /// `name += value` in a class body changes the list of the module, unless the class has its own.
+    fn add(&mut self, target: &'s Expr) {
+        let own = self.of_classes.get(self.class_start..).unwrap_or_default();
+        let is_own = |name: &ExprName| own.contains(&name.id.as_str());
+        if self.classes > 0 && !target.as_name_expr().is_some_and(is_own) {
+            self.change(target);
+        }
+    }
+
     fn change(&mut self, value: &'s Expr) {
         let mut current = value;
         loop {
@@ -99,7 +115,7 @@ impl<'s> Bindings<'s> {
 
 impl<'s> Visitor<'s> for Bindings<'s> {
     fn visit_stmt(&mut self, statement: &'s Stmt) {
-        let classes = self.classes;
+        let (classes, class_start) = (self.classes, self.class_start);
         match statement {
             Stmt::FunctionDef(function) => {
                 self.bind(function.name.as_str());
@@ -108,13 +124,16 @@ impl<'s> Visitor<'s> for Bindings<'s> {
             Stmt::ClassDef(class) => {
                 self.bind(class.name.as_str());
                 self.classes += 1;
+                self.class_start = self.of_classes.len();
             }
+            Stmt::AugAssign(assignment) => self.add(&assignment.target),
             _ => {}
         }
         self.depth += 1;
         walk_stmt(self, statement);
         self.depth -= 1;
         self.classes = classes;
+        self.class_start = class_start;
     }
 
     fn visit_alias(&mut self, alias: &'s Alias) {
@@ -152,6 +171,7 @@ impl<'s> Visitor<'s> for Bindings<'s> {
             Expr::Name(name) if !name.ctx.is_load() => self.bind(name.id.as_str()),
             Expr::Subscript(subscript) if !subscript.ctx.is_load() => self.change(expression),
             Expr::Attribute(attribute) if !attribute.ctx.is_load() => self.change(expression),
+            Expr::Named(assignment) => self.change(&assignment.target),
             Expr::Call(call) => {
                 if let Expr::Attribute(function) = &*call.func
                     && CHANGING_METHODS.contains(&function.attr.as_str())

@@ -110,6 +110,7 @@ fn modules_that_odoo_does_not_load() {
 fn a_manifest_that_cannot_be_read_gives_an_error_with_its_place() {
     let sources = Sources::new("18.0")
         .manifest("empty", "")
+        .manifest("starred", "{'depends': [*['base'], 'order']}")
         .manifest("broken", "{\n    'depends': [,\n}");
     let snapshot = sources.snapshot();
     let error = |module| snapshot.view(module).unwrap_err().to_string();
@@ -124,7 +125,8 @@ fn a_manifest_that_cannot_be_read_gives_an_error_with_its_place() {
         "{}",
         error("broken")
     );
-    assert_eq!(snapshot.problems().len(), 2);
+    assert!(error("starred").contains("`depends` must be a list of module names"));
+    assert_eq!(snapshot.problems().len(), 3);
     assert_eq!(snapshot.modules().count(), 1);
     let unknown = Error::UnknownModule {
         name: "nothing".into(),

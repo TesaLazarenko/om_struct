@@ -260,6 +260,103 @@ class Order(models.Model):
 }
 
 #[test]
+fn starred_items_are_read_when_what_they_unpack_is_known() {
+    let read = |constants: &str, item: &str| {
+        let list = format!("[('n', 'New'), {item}, ('z', 'Last')]");
+        state(&format!("{constants}{}", ORDER.replace("STATES", &list)))
+    };
+    let whole = "[('n', 'New'), ('a', 'A'), ('b', B), ('z', 'Last')]";
+    assert_eq!(read("MORE = [('a', 'A'), ('b', B)]", "*MORE"), whole);
+    assert_eq!(read("MORE = ('a', 'A'), ('b', B)", "*MORE"), whole);
+    assert_eq!(read("MORE = {'a': 'A', 'b': B}", "*MORE.items()"), whole);
+    assert_eq!(read("", "*[('a', 'A'), ('b', B)]"), whole);
+    assert_eq!(read("MORE = []", "*MORE"), "[('n', 'New'), ('z', 'Last')]");
+    for (constants, item) in [
+        ("", "*MORE"),
+        ("from .first import STATES as MORE", "*MORE"),
+        ("MORE = [('a', 'A')]\nMORE.append(('b', 'B'))", "*MORE"),
+        ("MORE = {'a': 'A'}\nMORE['b'] = 'B'", "*MORE.items()"),
+        ("MORE = {'a': 'A', **OTHER}", "*MORE.items()"),
+        ("MORE = {'a': 'A'}", "*MORE"),
+        ("MORE = {'a': 'A'}", "*MORE.values()"),
+        ("MORE = {'a': 'A'}", "*MORE.items(1)"),
+        ("MORE = {'a': 'A'}", "*[(key, key) for key in MORE]"),
+        ("MORE = [('a', 'A')]", "*MORE, *OTHER"),
+    ] {
+        let computed = format!("[('n', 'New'), {item}, ('z', 'Last')]");
+        assert_eq!(read(constants, item), computed, "{constants}");
+    }
+}
+
+/// The choices `[*MORE]` of a model whose class body starts with `body`.
+fn unpacked(module: &str, body: &str) -> String {
+    let order = ORDER.replace("STATES", "[*MORE]");
+    let order = order.replace("    state", &format!("    {body}\n    state"));
+    state(&format!("MORE = [('m', 'M')]\n{module}{order}"))
+}
+
+#[test]
+fn a_class_body_that_may_set_a_name_hides_the_value_of_the_module() {
+    assert_eq!(unpacked("", "MORE = [('o', 'O')]"), "[('o', 'O')]");
+    assert_eq!(
+        unpacked("", "MORE = [*MORE, ('o', 'O')]"),
+        "[('m', 'M'), ('o', 'O')]"
+    );
+    assert_eq!(
+        unpacked("", "for key in 'ab':\n        pass"),
+        "[('m', 'M')]"
+    );
+    for body in [
+        "from .first import STATES as MORE",
+        "for key in 'ab':\n        MORE = [(key, key)]",
+        "for MORE in []:\n        pass",
+        "with open('x') as MORE:\n        pass",
+        "while fields:\n        MORE += [('o', 'O')]",
+        "if fields:\n        MORE = [('o', 'O')]",
+        "try:\n        MORE = [('o', 'O')]\n    except ValueError:\n        pass",
+    ] {
+        assert_eq!(unpacked("", body), "[*MORE]", "{body}");
+    }
+}
+
+#[test]
+fn a_name_that_the_module_may_set_again_is_computed() {
+    for module in [
+        "for key in 'ab':\n    pass\nelse:\n    MORE = [('o', 'O')]",
+        "while fields:\n    pass\nelse:\n    MORE = [('o', 'O')]",
+        "if (MORE := [('o', 'O')]):\n    pass",
+        "match [1]:\n    case [*MORE]:\n        pass",
+        "class Other:\n    MORE += [('o', 'O')]",
+        "class Other:\n    MORE = []\nclass Another:\n    MORE += [('o', 'O')]",
+        "OLD = MORE\nfor key in 'ab':\n    MORE = [*OLD]\n    OLD = [('o', 'O')]",
+    ] {
+        assert_eq!(unpacked(module, "pass"), "[*MORE]", "{module}");
+    }
+    let own = "class Other:\n    MORE = []\n    MORE += [('o', 'O')]";
+    assert_eq!(unpacked(own, "pass"), "[('m', 'M')]");
+}
+
+#[test]
+fn the_right_side_is_read_before_any_name_is_set() {
+    let swap = "OTHER = [('o', 'O')]\nMORE, OTHER = [*OTHER], [*MORE]\nMORE = OTHER";
+    assert_eq!(unpacked(swap, "pass"), "[('m', 'M')]");
+    let whole = "[('m', 'M'), ('o', 'O')]";
+    let chain = "OTHER = MORE = [*MORE, ('o', 'O')]\nMORE = OTHER";
+    assert_eq!(unpacked(chain, "pass"), whole);
+    let chain = "MORE = OTHER = [*MORE, ('o', 'O')]\nMORE = OTHER";
+    assert_eq!(unpacked(chain, "pass"), whole);
+    assert_eq!(
+        unpacked("", "MORE = OTHER = [*MORE, ('o', 'O')]; MORE = OTHER"),
+        whole
+    );
+    assert_eq!(unpacked("", "OTHER, MORE = [], [*MORE]"), "[('m', 'M')]");
+    assert_eq!(
+        unpacked("", "MORE, OTHER = [], [*MORE]; MORE = OTHER"),
+        "[('m', 'M')]"
+    );
+}
+
+#[test]
 fn values_made_of_values_do_not_grow_without_limit() {
     let mut sources = Sources::new("18.0").file("addons/order/c1.py", "STATES = ['long text']\n");
     for number in 2..40 {
