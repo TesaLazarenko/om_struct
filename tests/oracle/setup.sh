@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright 2026 Taras Shabaranskyi
+# SPDX-License-Identifier: Apache-2.0
 # Creates the Python environments in which the real Odoo can be imported.
 # usage: tests/oracle/setup.sh DIR_WITH_ODOO_VERSIONS   (17.0, 18.0, 19.0 and 20.0 inside)
 set -eu

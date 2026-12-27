@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! A fingerprint of the structure that a view shows.
 
 use rustc_hash::FxHashSet;

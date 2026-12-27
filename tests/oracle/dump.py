@@ -1,3 +1,5 @@
+# Copyright 2026 Taras Shabaranskyi
+# SPDX-License-Identifier: Apache-2.0
 """Writes the structure of the models that the real Odoo builds, without a database.
 
 usage: dump.py ODOO OUTPUT [--addons DIR]... [--stub-missing] [--preload PACKAGE]... [--jobs N]

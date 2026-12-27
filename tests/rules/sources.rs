@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! A tiny Odoo with modules written by a test.
 
 use std::fs;

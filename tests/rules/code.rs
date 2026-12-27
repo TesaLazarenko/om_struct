@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! What only running code decides: branches, changed values, assignments from other files.
 
 use om_struct::{Lookup, View};

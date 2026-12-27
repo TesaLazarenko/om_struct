@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Models and their members as one module sees them.
 
 use om_struct::{FieldRef, MemberDefinitionRef, MemberRef, MethodRef, ModelRef, Name, Value};

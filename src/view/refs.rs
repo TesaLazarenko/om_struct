@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Models and their members as the public API shows them.
 
 use std::collections::BTreeSet;

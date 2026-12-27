@@ -1,3 +1,5 @@
+# Copyright 2026 Taras Shabaranskyi
+# SPDX-License-Identifier: Apache-2.0
 """The trial plugin finds mistakes, keeps silent when it cannot tell and reuses the cache."""
 
 from __future__ import annotations

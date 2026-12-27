@@ -1,3 +1,5 @@
+# Copyright 2026 Taras Shabaranskyi
+# SPDX-License-Identifier: Apache-2.0
 """The binding gives the same answers as the library in Rust on the real `sale`."""
 
 from __future__ import annotations

@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Prints a model as one module sees it.
 //!
 //! `show --odoo /src/odoo [--addons DIR]... --module sale [--source] [sale.order [member]]`

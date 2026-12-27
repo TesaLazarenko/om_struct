@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Everything that differs between the supported versions of Odoo.
 
 use std::fmt;

@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Which names of a file have one value for as long as it runs. What its functions do is not looked
 //! at.
 

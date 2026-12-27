@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright 2026 Taras Shabaranskyi
+# SPDX-License-Identifier: Apache-2.0
 # Dumps the structure that the real Odoo builds and compares the library with it.
 # usage: tests/oracle/run.sh DIR_WITH_ODOO_VERSIONS   (17.0, 18.0, 19.0 and 20.0 inside)
 set -eu

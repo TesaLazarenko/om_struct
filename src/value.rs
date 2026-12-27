@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Values written in the source: arguments of fields, defaults of parameters.
 
 use std::fmt;

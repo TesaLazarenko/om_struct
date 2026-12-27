@@ -1,3 +1,5 @@
+# Copyright 2026 Taras Shabaranskyi
+# SPDX-License-Identifier: Apache-2.0
 """The examples of the README are correct code and give what they say."""
 
 from __future__ import annotations

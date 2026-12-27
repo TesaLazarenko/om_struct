@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Fields, methods and attributes of models.
 
 use om_struct::{MemberContent, MemberRef, ModelRef};

@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Expressions to values and texts.
 
 use ruff_python_ast::{Expr, ExprCall, ExprDict, Number, Operator, UnaryOp};

@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Parameters of fields after merging.
 
 use om_struct::{ModelRef, Value};

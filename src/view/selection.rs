@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Merging of `selection`, `selection_add` and `ondelete`.
 
 use crate::member::FieldFacts;

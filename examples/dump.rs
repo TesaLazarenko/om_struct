@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Prints everything that a module sees, one fact per line: `dump ODOO MODULE`.
 //!
 //! The tests of the Python package compare it with the same facts taken through the binding.

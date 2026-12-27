@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright 2026 Taras Shabaranskyi
+# SPDX-License-Identifier: Apache-2.0
 # Compares the library with the real Odoo on all repositories of OCA for 19.0.
 # usage: tests/oracle/oca.sh DIR_WITH_ODOO_VERSIONS DIR_WITH_OCA_REPOSITORIES
 set -eu

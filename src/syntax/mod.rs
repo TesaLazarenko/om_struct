@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! The only place that knows the parser: turns a text into facts.
 
 mod bindings;

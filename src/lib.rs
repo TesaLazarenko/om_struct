@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Static structure of Odoo models.
 //!
 //! The library reads the sources of Odoo and of addons without running them and answers what a

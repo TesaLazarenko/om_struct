@@ -1,3 +1,5 @@
+# Copyright 2026 Taras Shabaranskyi
+# SPDX-License-Identifier: Apache-2.0
 """What a value in the source becomes."""
 
 from typing import TypeAlias, Union

@@ -1,3 +1,5 @@
+# Copyright 2026 Taras Shabaranskyi
+# SPDX-License-Identifier: Apache-2.0
 """A trial plugin of mypy: shows that the package is enough for a real consumer.
 
 mypy itself reports `order.nope` once classes of a model stand in the order of Odoo. The plugin

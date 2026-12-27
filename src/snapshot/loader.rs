@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Follows imports as Python does, because they decide which classes exist and in what order.
 
 use std::collections::{BTreeMap, BTreeSet};

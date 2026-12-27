@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Parameters of fields after all definitions are merged, as Odoo sets fields up.
 
 use std::cell::Cell;

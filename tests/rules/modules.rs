@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Which modules exist and in what order they are loaded.
 
 use std::os::unix::fs::symlink;

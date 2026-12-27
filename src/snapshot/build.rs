@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Turns the facts of a class into a class with resolved bases, fields and model.
 
 use std::sync::Arc;

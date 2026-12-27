@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! The C3 algorithm that Python uses for the order of base classes.
 
 use std::hash::Hash;

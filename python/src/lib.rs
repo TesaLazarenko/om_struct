@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Python bindings of `om_struct`.
 //!
 //! An object of Python cannot borrow, so it owns a cheap copy of a view or a snapshot together

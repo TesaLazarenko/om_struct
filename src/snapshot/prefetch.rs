@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Work with many files in several threads. The loader finds those parsed ahead in the cache.
 
 use std::path::{Path, PathBuf};

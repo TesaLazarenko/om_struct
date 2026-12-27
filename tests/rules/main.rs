@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! The rules of Odoo on small sources, one test per rule.
 
 mod arguments;

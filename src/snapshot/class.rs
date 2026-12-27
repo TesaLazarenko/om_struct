@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Classes after their imports are resolved. They do not depend on a view.
 
 use std::collections::BTreeMap;

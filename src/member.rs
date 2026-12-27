@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! What a class body holds: fields, methods and other attributes.
 
 use std::fmt;

@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Which modules exist, which of them Odoo can load and in what order.
 
 use std::collections::{BTreeMap, BTreeSet};

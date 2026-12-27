@@ -1,3 +1,5 @@
+# Copyright 2026 Taras Shabaranskyi
+# SPDX-License-Identifier: Apache-2.0
 """A tiny Odoo in the layout of `site-packages`, with modules written by a test."""
 
 from __future__ import annotations

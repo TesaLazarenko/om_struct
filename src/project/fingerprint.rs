@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! A fingerprint of files that does not need to read them.
 
 use std::collections::BTreeSet;

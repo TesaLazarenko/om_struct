@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! A small linter: methods whose parameters differ from those of the first definition.
 //!
 //! `changed_signatures ODOO OWN_ADDONS [OTHER_ADDONS]...`

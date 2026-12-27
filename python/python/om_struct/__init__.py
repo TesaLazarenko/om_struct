@@ -1,3 +1,5 @@
+# Copyright 2026 Taras Shabaranskyi
+# SPDX-License-Identifier: Apache-2.0
 """Static structure of Odoo models: fields, methods and where they come from."""
 
 from ._kinds import Binding, ModelKind, ParameterKind, Status

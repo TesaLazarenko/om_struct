@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Compares the library with the structure that the real Odoo builds.
 //!
 //! See `tests/oracle/README.md` for how to prepare the data and run these tests.

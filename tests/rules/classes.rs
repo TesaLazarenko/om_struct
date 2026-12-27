@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Which classes build a model and in what order they stand.
 
 use om_struct::{Lookup, ModelKind};

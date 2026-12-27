@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! `__manifest__.py` and `release.py`.
 
 use ruff_python_ast::{Expr, Stmt};

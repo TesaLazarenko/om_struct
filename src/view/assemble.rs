@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Builds the models of a view from the definitions, as the registry of Odoo does.
 
 use std::collections::{BTreeMap, BTreeSet};

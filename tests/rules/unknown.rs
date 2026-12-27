@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! When the answer is "unknown" and what stays certain at the same time.
 
 use om_struct::{Gap, Lookup, View};

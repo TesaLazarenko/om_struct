@@ -1,3 +1,6 @@
+// Copyright 2026 Taras Shabaranskyi
+// SPDX-License-Identifier: Apache-2.0
+
 //! Fields that come through `_inherits`.
 
 use om_struct::ModelRef;
