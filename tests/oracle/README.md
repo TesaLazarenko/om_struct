@@ -20,7 +20,8 @@ sh tests/oracle/run.sh /шлях/до/сорців
 OM_STRUCT_ODOO_SOURCES=/шлях/до/сорців cargo test --release --test oracle odoo_ -- --ignored
 ```
 
-Те саме для OCA (каталог, у якому лежать клони репозиторіїв гілки 19.0):
+Те саме для OCA (каталог, у якому лежать клони репозиторіїв гілки 19.0; `clone_oca.sh` складає їх у
+`.sources/oca/19.0`, близько 1,2 ГБ):
 
 ```bash
 sh tests/oracle/oca.sh /шлях/до/сорців /шлях/до/oca

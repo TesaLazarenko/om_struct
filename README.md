@@ -97,8 +97,6 @@ for step in order.method("action_confirm").definitions:
 
 - [Архітектура](docs/architecture.md): правила Odoo, які відтворює бібліотека, і чому вона влаштована саме так.
 - [План](docs/plan.md): кроки роботи й перевірки, за якими видно, що вони готові.
-- [План випробування на `odoo_typing`](docs/plan-odoo-typing.md): чи може бібліотека замінити реєстр плагіна mypy.
-- [Дослідження](docs/research/README.md), з яких виросла архітектура.
 
 ## Ліцензія
 
