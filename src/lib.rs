@@ -29,7 +29,9 @@ pub use crate::member::{
 pub use crate::problem::Problem;
 pub use crate::project::{Project, Unavailability};
 pub use crate::rules::Version;
-pub use crate::snapshot::{DefinitionRef, MemberDefinitionRef, ModelName, ModuleRef, Snapshot};
+pub use crate::snapshot::{
+    Definition, DefinitionRef, MemberDefinitionRef, ModelName, ModuleRef, Snapshot,
+};
 pub use crate::syntax::AutoInstall;
 pub use crate::text::{Location, Name, Span};
 pub use crate::value::{Argument, Value};

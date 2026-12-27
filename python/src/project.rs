@@ -1,0 +1,125 @@
+//! Sources and snapshots.
+
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use pyo3::prelude::*;
+
+use crate::definition::{Definition, Module};
+use crate::errors::to_python;
+use crate::model::View;
+use crate::value::{Problem, problems};
+
+/// Sources of Odoo together with directories of modules.
+#[pyclass(frozen, module = "om_struct")]
+pub(crate) struct Project(Mutex<om_struct::Project>);
+
+impl Project {
+    fn lock(&self) -> MutexGuard<'_, om_struct::Project> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[pymethods]
+impl Project {
+    #[new]
+    #[pyo3(signature = (odoo, addons=Vec::new()))]
+    fn new(python: Python<'_>, odoo: PathBuf, addons: Vec<PathBuf>) -> PyResult<Self> {
+        let project = python.detach(|| om_struct::Project::open(odoo, addons));
+        let project = project.map_err(|error| to_python(&error))?;
+        Ok(Self(Mutex::new(project)))
+    }
+
+    /// The version of Odoo: `18.0`.
+    #[getter]
+    fn version(&self, python: Python<'_>) -> &'static str {
+        python.detach(|| self.lock().version().series())
+    }
+
+    /// Reads the files of all modules; unchanged ones are not parsed again.
+    fn snapshot(&self, python: Python<'_>) -> Snapshot {
+        Snapshot(python.detach(|| {
+            let project = self.lock().clone();
+            project.snapshot()
+        }))
+    }
+
+    /// Reads the manifests again, so that the next snapshot sees new and removed modules.
+    fn refresh(&self, python: Python<'_>) -> PyResult<()> {
+        let result = python.detach(|| self.lock().refresh());
+        result.map_err(|error| to_python(&error))
+    }
+
+    /// Changes when a file of the module, of its dependencies or of Odoo itself does.
+    fn fingerprint(&self, python: Python<'_>, module: &str) -> PyResult<u64> {
+        let result = python.detach(|| {
+            let project = self.lock().clone();
+            project.fingerprint(module)
+        });
+        result.map_err(|error| to_python(&error))
+    }
+
+    fn __repr__(&self, python: Python<'_>) -> String {
+        format!("<Project of Odoo {}>", self.version(python))
+    }
+}
+
+/// The definitions of all modules at one moment.
+#[pyclass(frozen, module = "om_struct")]
+pub(crate) struct Snapshot(pub(crate) om_struct::Snapshot);
+
+#[pymethods]
+impl Snapshot {
+    /// The version of Odoo: `18.0`.
+    #[getter]
+    fn version(&self) -> &'static str {
+        self.0.version().series()
+    }
+
+    /// The models as one module sees them.
+    fn view(&self, python: Python<'_>, module: &str) -> PyResult<View> {
+        let result = python.detach(|| self.0.view(module));
+        result.map(View).map_err(|error| to_python(&error))
+    }
+
+    /// The models with every module that Odoo can load.
+    fn view_all(&self, python: Python<'_>) -> View {
+        View(python.detach(|| self.0.view_all()))
+    }
+
+    /// The modules with a readable manifest in the order of loading.
+    #[getter]
+    fn modules(&self) -> Vec<Module> {
+        let modules = self.0.modules();
+        modules
+            .map(|module| Module::new(&self.0, module.name()))
+            .collect()
+    }
+
+    /// The module with this name.
+    fn module(&self, name: &str) -> Option<Module> {
+        let module = self.0.module(name)?;
+        Some(Module::new(&self.0, module.name()))
+    }
+
+    /// The module that a file or a directory belongs to.
+    fn module_of(&self, path: PathBuf) -> Option<Module> {
+        let module = self.0.module_of(path)?;
+        Some(Module::new(&self.0, module.name()))
+    }
+
+    /// The class with this dotted name.
+    fn definition_of(&self, qualified_name: &str) -> Option<Definition> {
+        self.0.definition_of(qualified_name).map(Definition::from)
+    }
+
+    /// What is wrong with the modules and the files.
+    #[getter]
+    fn problems(&self) -> Vec<Problem> {
+        problems(self.0.problems())
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<Snapshot of Odoo {}>", self.version())
+    }
+}

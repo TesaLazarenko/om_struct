@@ -1,3 +1,9 @@
 /target
 /.idea/
 /.sources/
+/python/python/om_struct/*.so
+/python/.venv/
+/python/dist/
+__pycache__/
+.mypy_cache/
+.pytest_cache/

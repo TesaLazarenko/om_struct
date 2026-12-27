@@ -50,6 +50,19 @@ pub enum Problem {
     },
 }
 
+impl Problem {
+    /// The name of the kind: `DuplicateModule`.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::DuplicateModule { .. } => "DuplicateModule",
+            Self::UnreadableManifest { .. } => "UnreadableManifest",
+            Self::UnavailableModule { .. } => "UnavailableModule",
+            Self::UnreadableFile { .. } => "UnreadableFile",
+        }
+    }
+}
+
 impl fmt::Display for Problem {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

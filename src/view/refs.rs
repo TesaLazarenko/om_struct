@@ -69,11 +69,9 @@ impl<'v> ModelRef<'v> {
     /// The classes of the model in the order in which Python looks attributes up: extensions,
     /// inherited models, Python mixins and the classes of the ORM.
     pub fn linearization(&self) -> impl DoubleEndedIterator<Item = DefinitionRef<'v>> + use<'v> {
-        let data = self.view.snapshot.data();
-        self.model
-            .linearization
-            .iter()
-            .map(move |class| DefinitionRef::new(data, class))
+        let snapshot = &self.view.snapshot;
+        let classes = self.model.linearization.iter();
+        classes.map(move |class| DefinitionRef::new(snapshot, class))
     }
 
     /// The parent models of `_inherits` with the fields that lead to them.
@@ -194,6 +192,7 @@ impl<'v> ModelRef<'v> {
                 return None;
             };
             Some(FieldRef {
+                model: *self,
                 source: *self,
                 definition,
                 facts,
@@ -207,6 +206,7 @@ impl<'v> ModelRef<'v> {
                 .find_map(|(delegation, parent)| {
                     let field = parent.find_field_from(name, passed)?;
                     Some(FieldRef {
+                        model: *self,
                         delegation: Some(delegation),
                         ..field
                     })
@@ -242,6 +242,8 @@ impl<'v> ModelRef<'v> {
 /// A field of a model.
 #[derive(Clone, Copy)]
 pub struct FieldRef<'v> {
+    /// The model that was asked for the field.
+    model: ModelRef<'v>,
     /// The model whose classes define the field.
     source: ModelRef<'v>,
     definition: MemberDefinitionRef<'v>,
@@ -250,6 +252,12 @@ pub struct FieldRef<'v> {
 }
 
 impl<'v> FieldRef<'v> {
+    /// The model that has the field, also when the field is delegated.
+    #[must_use]
+    pub fn model(&self) -> ModelRef<'v> {
+        self.model
+    }
+
     /// The model whose classes define the field.
     pub(super) fn source(&self) -> ModelRef<'v> {
         self.source
@@ -262,6 +270,7 @@ impl<'v> FieldRef<'v> {
     /// The same field as its own model sees it.
     pub(super) fn without_delegation(&self) -> Self {
         Self {
+            model: self.source,
             delegation: None,
             ..*self
         }
@@ -305,6 +314,12 @@ pub struct MethodRef<'v> {
 }
 
 impl<'v> MethodRef<'v> {
+    /// The model that has the method.
+    #[must_use]
+    pub fn model(&self) -> ModelRef<'v> {
+        self.model
+    }
+
     /// The name.
     #[must_use]
     pub fn name(&self) -> &'v str {
@@ -386,12 +401,7 @@ impl fmt::Debug for ModelRef<'_> {
 
 impl fmt::Debug for FieldRef<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "FieldRef({}.{})",
-            self.source.name(),
-            self.name()
-        )
+        write!(formatter, "FieldRef({}.{})", self.model.name(), self.name())
     }
 }
 

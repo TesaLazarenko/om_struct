@@ -3,7 +3,7 @@
 use std::fmt;
 use std::path::Path;
 
-use super::SnapshotData;
+use super::Snapshot;
 use super::class::{ClassHandle, Member, ModelName};
 use crate::member::MemberContent;
 use crate::project::{Module, Unavailability};
@@ -13,15 +13,15 @@ use crate::text::Location;
 /// A module of addons.
 #[derive(Clone, Copy)]
 pub struct ModuleRef<'v> {
-    data: &'v SnapshotData,
+    snapshot: &'v Snapshot,
     module: &'v Module,
 }
 
 impl<'v> ModuleRef<'v> {
-    pub(crate) fn new(data: &'v SnapshotData, name: &str) -> Option<Self> {
+    pub(crate) fn new(snapshot: &'v Snapshot, name: &str) -> Option<Self> {
         Some(Self {
-            data,
-            module: data.layout.modules.get(name)?,
+            snapshot,
+            module: snapshot.data.layout.modules.get(name)?,
         })
     }
 
@@ -56,28 +56,37 @@ impl<'v> ModuleRef<'v> {
 
     /// The classes that build or extend models, in the order in which Odoo registers them.
     pub fn definitions(&self) -> impl DoubleEndedIterator<Item = DefinitionRef<'v>> + use<'v> {
-        let data = self.data;
-        let classes = data.definitions(&self.module.name).iter();
-        classes.map(move |class| DefinitionRef { data, class })
+        let snapshot = self.snapshot;
+        let classes = snapshot.data.definitions(&self.module.name).iter();
+        classes.map(move |class| DefinitionRef { snapshot, class })
     }
 }
 
 /// One `class` statement: a part of a model, a Python mixin or a class of the ORM.
 #[derive(Clone, Copy)]
 pub struct DefinitionRef<'v> {
-    data: &'v SnapshotData,
+    snapshot: &'v Snapshot,
     class: &'v ClassHandle,
 }
 
 impl<'v> DefinitionRef<'v> {
-    pub(crate) fn new(data: &'v SnapshotData, class: &'v ClassHandle) -> Self {
-        Self { data, class }
+    pub(crate) fn new(snapshot: &'v Snapshot, class: &'v ClassHandle) -> Self {
+        Self { snapshot, class }
+    }
+
+    /// The same class without a borrow, for places that cannot hold a lifetime.
+    #[must_use]
+    pub fn to_owned(&self) -> Definition {
+        Definition {
+            snapshot: self.snapshot.clone(),
+            class: self.class.clone(),
+        }
     }
 
     /// The module of the class; `None` for classes of Odoo itself.
     #[must_use]
     pub fn module(&self) -> Option<ModuleRef<'v>> {
-        ModuleRef::new(self.data, self.class.module.as_deref()?)
+        ModuleRef::new(self.snapshot, self.class.module.as_deref()?)
     }
 
     /// The model that the class builds or extends.
@@ -144,6 +153,27 @@ impl<'v> DefinitionRef<'v> {
     }
 }
 
+/// A class together with the snapshot that holds it.
+#[derive(Clone)]
+pub struct Definition {
+    snapshot: Snapshot,
+    class: ClassHandle,
+}
+
+impl Definition {
+    /// The class for questions.
+    #[must_use]
+    pub fn get(&self) -> DefinitionRef<'_> {
+        DefinitionRef::new(&self.snapshot, &self.class)
+    }
+
+    /// The snapshot that holds the class.
+    #[must_use]
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
+    }
+}
+
 /// One definition of a field, a method or an attribute.
 #[derive(Clone, Copy)]
 pub struct MemberDefinitionRef<'v> {
@@ -186,6 +216,12 @@ impl<'v> MemberDefinitionRef<'v> {
 impl fmt::Debug for ModuleRef<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "ModuleRef({})", self.name())
+    }
+}
+
+impl fmt::Debug for Definition {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "Definition({})", self.class.qualified_name)
     }
 }
 

@@ -147,8 +147,9 @@ impl<'v> FieldRef<'v> {
     }
 
     fn target(&self, steps: u32) -> Option<Self> {
-        if self.delegation().is_some() {
-            return Some(self.without_delegation());
+        if let Some(delegation) = self.delegation() {
+            let parent = self.model().sibling(delegation.model)?;
+            return parent.field(self.name()).found();
         }
         let steps = steps.checked_sub(1)?;
         let path = self.own_argument("related")?;

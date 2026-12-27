@@ -15,7 +15,7 @@ pub use self::class::ModelName;
 pub(crate) use self::class::{Class, ClassHandle};
 pub(crate) use self::loader::BrokenFile;
 use self::loader::{Loaded, Loader};
-pub use self::refs::{DefinitionRef, MemberDefinitionRef, ModuleRef};
+pub use self::refs::{Definition, DefinitionRef, MemberDefinitionRef, ModuleRef};
 use crate::error::Error;
 use crate::problem::Problem;
 use crate::project::{Layout, real_path};
@@ -89,7 +89,7 @@ impl Snapshot {
     /// The module with this name, if its manifest is readable.
     #[must_use]
     pub fn module(&self, name: &str) -> Option<ModuleRef<'_>> {
-        ModuleRef::new(&self.data, name)
+        ModuleRef::new(self, name)
     }
 
     /// The module that a file or a directory belongs to. The path may be relative or go through
@@ -107,7 +107,7 @@ impl Snapshot {
     #[must_use]
     pub fn definition_of(&self, qualified_name: &str) -> Option<DefinitionRef<'_>> {
         let class = self.data.loaded.classes.get(qualified_name)?;
-        Some(DefinitionRef::new(&self.data, class))
+        Some(DefinitionRef::new(self, class))
     }
 
     /// What is wrong with the modules and the files.
