@@ -42,7 +42,8 @@ def run(sources: Sources, code: str) -> list[str]:
     """What the code prints when its paths lead to the sources."""
     addons = sources.root / "addons"
     addons.mkdir(exist_ok=True)
-    code = code.replace("/src/odoo", str(sources.root)).replace("/src/my_addons", str(addons))
+    code = code.replace("/src/odoo", sources.root.as_posix())
+    code = code.replace("/src/my_addons", addons.as_posix())
     path = sources.file("example.py", code)
     result = subprocess.run(
         [sys.executable, str(path)], capture_output=True, text=True, check=True

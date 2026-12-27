@@ -53,7 +53,8 @@ cargo run --release --example show -- --odoo /src/odoo --module sale_stock sale.
 
 ## Python
 
-Потрібен Python 3.10 або новіший, а для збірки ще й Rust.
+Потрібен Python 3.10 або новіший. [Випуски](https://github.com/TesaLazarenko/om_struct/releases) після `v0.3.2` мають готові пакети
+для Linux, macOS і Windows; зібрати пакет самому можна з клону, для цього потрібен Rust:
 
 ```bash
 pip install ./python
@@ -175,6 +176,15 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 cd python && uv run pytest
 ```
 
+### Новий випуск
+
+1. Підніміть `version` у `Cargo.toml` і закомітьте зміну разом з `Cargo.lock`.
+2. Поставте тег із тією самою версією, наприклад `v0.3.3`, і запуште його.
+
+GitHub Actions перевірить код, збере пакети Python для всіх систем, прожене на них тести й додасть їх до нового випуску.
+Якщо щось не пройшло, випуску не буде. Спробувати збірку без випуску можна на вкладці Actions: Release → Run workflow.
+
 ## Ліцензія
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](LICENSE). Ліцензії сторонніх крейтів, які входять у готовий пакет, зібрано в
+[LICENSE-THIRD-PARTY](python/LICENSE-THIRD-PARTY).

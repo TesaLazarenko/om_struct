@@ -53,7 +53,8 @@ The first line is the definition that is called. Each next one is reached throug
 
 ## Python
 
-Python 3.10 or newer is required, and Rust to build the package.
+Python 3.10 or newer is required. [Releases](https://github.com/TesaLazarenko/om_struct/releases) after `v0.3.2` have ready packages
+for Linux, macOS and Windows; you can also build the package from a clone, which needs Rust:
 
 ```bash
 pip install ./python
@@ -177,6 +178,16 @@ Tests of the Python package (they need [uv](https://docs.astral.sh/uv/)):
 cd python && uv run pytest
 ```
 
+### A new release
+
+1. Raise `version` in `Cargo.toml` and commit it together with `Cargo.lock`.
+2. Make a tag with the same version, for example `v0.3.3`, and push it.
+
+GitHub Actions checks the code, builds the Python packages for all systems, runs the tests on them and adds them to a new
+release. If anything fails, there is no release. To try the build without a release, open the tab Actions: Release → Run
+workflow.
+
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](LICENSE). Licenses of third-party crates that are part of a ready package are gathered in
+[LICENSE-THIRD-PARTY](python/LICENSE-THIRD-PARTY).

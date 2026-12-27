@@ -16,7 +16,22 @@ What the library is and what it supports is described in the [main README](../RE
 
 ## Installation
 
-Python 3.10 or newer is required, and [Rust](https://rustup.rs) to build the package. From a clone of the repository:
+Python 3.10 or newer is required. One file suits all these versions of Python, so choose it by your system on the page of
+[releases](https://github.com/TesaLazarenko/om_struct/releases) (releases after `v0.3.2` have the files):
+
+| System | The name of the file ends with |
+|---|---|
+| Linux, Intel or AMD | `manylinux_2_17_x86_64.whl` |
+| Linux, ARM | `manylinux_2_17_aarch64.whl` |
+| macOS, Apple Silicon and Intel | `universal2.whl` |
+| Windows, Intel or AMD | `win_amd64.whl` |
+
+```bash
+pip install ./downloaded-file.whl
+```
+
+On other systems, Alpine included, the package has to be built, which needs [Rust](https://rustup.rs). From a clone of
+the repository:
 
 ```bash
 pip install ./python

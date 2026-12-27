@@ -16,7 +16,22 @@
 
 ## Установлення
 
-Потрібен Python 3.10 або новіший, а для збірки ще й [Rust](https://rustup.rs). З клону репозиторію:
+Потрібен Python 3.10 або новіший. Один файл підходить для всіх цих версій Python, тож виберіть його за системою на
+сторінці [випусків](https://github.com/TesaLazarenko/om_struct/releases) (файли є у випусках після `v0.3.2`):
+
+| Система | Закінчення назви файла |
+|---|---|
+| Linux, Intel або AMD | `manylinux_2_17_x86_64.whl` |
+| Linux, ARM | `manylinux_2_17_aarch64.whl` |
+| macOS, Apple Silicon та Intel | `universal2.whl` |
+| Windows, Intel або AMD | `win_amd64.whl` |
+
+```bash
+pip install ./завантажений-файл.whl
+```
+
+Для інших систем, зокрема Alpine, пакет треба зібрати, і для цього потрібен [Rust](https://rustup.rs). З клону
+репозиторію:
 
 ```bash
 pip install ./python

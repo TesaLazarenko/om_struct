@@ -1,0 +1,60 @@
+# Settings of cargo-about, which writes LICENSE-THIRD-PARTY.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# These crates of ruff are published without their license, so it is taken from the repository.
+
+[ruff_python_ast.clarify]
+license = "MIT"
+
+[[ruff_python_ast.clarify.git]]
+path = "LICENSE"
+checksum = "f8cefa12192e013795946d1156753043cf70aeaf21995c2e0679e6abb7bed54e"
+
+[ruff_python_parser.clarify]
+license = "MIT"
+
+[[ruff_python_parser.clarify.git]]
+path = "LICENSE"
+checksum = "f8cefa12192e013795946d1156753043cf70aeaf21995c2e0679e6abb7bed54e"
+
+[ruff_python_trivia.clarify]
+license = "MIT"
+
+[[ruff_python_trivia.clarify.git]]
+path = "LICENSE"
+checksum = "f8cefa12192e013795946d1156753043cf70aeaf21995c2e0679e6abb7bed54e"
+
+[ruff_source_file.clarify]
+license = "MIT"
+
+[[ruff_source_file.clarify.git]]
+path = "LICENSE"
+checksum = "f8cefa12192e013795946d1156753043cf70aeaf21995c2e0679e6abb7bed54e"
+
+[ruff_text_size.clarify]
+license = "MIT"
+
+[[ruff_text_size.clarify.git]]
+path = "LICENSE"
+checksum = "f8cefa12192e013795946d1156753043cf70aeaf21995c2e0679e6abb7bed54e"
+
+[windows-link.clarify]
+license = "MIT"
+
+[[windows-link.clarify.files]]
+path = "license-mit"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+
+[windows-sys.clarify]
+license = "MIT"
+
+[[windows-sys.clarify.files]]
+path = "license-mit"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"

@@ -389,8 +389,9 @@ What to mind when you change the code:
 - **A file is broken only by `errors()`.** `has_syntax_errors()` counts unsupported syntax too.
 - **`default-members` in the root `Cargo.toml` includes `python`,** otherwise `cargo clippy` and `cargo test` silently
   skip the binding.
-- **Before built packages are distributed,** licenses of third-party crates have to be added to `NOTICE`: they are not
-  there yet.
+- **After a change of dependencies** update the licenses of third-party crates: in the directory `python` run
+  `cargo about generate --locked --fail -c about.toml about.hbs -o LICENSE-THIRD-PARTY`.
+  The build of a release checks that the file is up to date.
 
 ## 10. Alternatives considered
 

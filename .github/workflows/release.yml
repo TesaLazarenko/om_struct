@@ -1,0 +1,117 @@
+# Copyright 2026 Taras Shabaranskyi
+# SPDX-License-Identifier: Apache-2.0
+
+# A tag such as v0.3.3 builds the Python package for all systems and puts the files into a release.
+# Started by hand, it only builds and tests: the files stay in the run and no release is made.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MATURIN: maturin[zig]==1.17.1
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag names the version of the package
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml has the version $version"
+            exit 1
+          fi
+      - run: rustup toolchain install
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo install --locked cargo-about@0.9.3
+      - name: LICENSE-THIRD-PARTY lists the crates of Cargo.lock
+        working-directory: python
+        run: |
+          cargo about generate --locked --fail -c about.toml about.hbs -o LICENSE-THIRD-PARTY
+          git diff --exit-code LICENSE-THIRD-PARTY
+
+  package:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            runner: ubuntu-24.04
+            targets: x86_64-unknown-linux-gnu
+            options: --zig --target x86_64-unknown-linux-gnu
+          - name: linux-aarch64
+            runner: ubuntu-24.04-arm
+            targets: aarch64-unknown-linux-gnu
+            options: --zig --target aarch64-unknown-linux-gnu
+          - name: macos
+            runner: macos-15
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+            options: --target universal2-apple-darwin
+          - name: windows-x86_64
+            runner: windows-2025
+            targets: x86_64-pc-windows-msvc
+            options: --target x86_64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
+        working-directory: python
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Replace links with files, because Windows checks them out as text
+        run: rm LICENSE NOTICE && cp ../LICENSE ../NOTICE .
+      - run: rustup toolchain install && rustup target add ${{ matrix.targets }}
+      - run: uvx --from "$MATURIN" maturin build --release --locked --out dist ${{ matrix.options }}
+      - name: Test on the oldest and the newest Python
+        run: |
+          for version in 3.10 3.14; do
+            uv run --no-project --isolated --python "$version" \
+              --with dist/*.whl --with mypy --with pytest pytest
+          done
+      - name: Pack the sources
+        if: matrix.name == 'linux-x86_64'
+        run: uvx --from "$MATURIN" maturin sdist --out dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: python/dist/*
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [check, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

@@ -1,0 +1,16 @@
+Licenses of third-party code in the built package `om_struct`.
+
+The package also has parts of the Rust standard library, https://github.com/rust-lang/rust,
+under the terms of MIT or Apache-2.0.
+{{#each licenses}}
+
+================================================================================
+{{{name}}}
+
+Used by:
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}}, {{{crate.repository}}}{{/if}}
+{{/each}}
+
+{{{text}}}
+{{/each}}
