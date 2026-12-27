@@ -37,7 +37,8 @@ pub use crate::syntax::AutoInstall;
 pub use crate::text::{Location, Name, Span};
 pub use crate::value::{Argument, Value};
 pub use crate::view::{
-    AttributeRef, Delegation, FieldRef, MemberRef, MethodRef, ModelKind, ModelRef, View,
+    AttributeRef, Delegation, FieldRef, Linearization, MemberRef, MethodRef, ModelKind, ModelRef,
+    View,
 };
 
 /// Compiles the example of the README.

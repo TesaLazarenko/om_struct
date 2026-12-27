@@ -53,6 +53,28 @@ impl Lookup {
     }
 }
 
+/// The classes of a model in the order of attribute lookup.
+#[pyclass(frozen, eq, module = "om_struct")]
+#[derive(PartialEq, Eq)]
+pub(crate) struct Linearization(om_struct::Linearization);
+
+#[pymethods]
+impl Linearization {
+    #[getter]
+    fn classes(&self) -> Vec<Definition> {
+        self.0.classes.iter().cloned().map(Definition).collect()
+    }
+
+    #[getter]
+    fn has_conflict(&self) -> bool {
+        self.0.has_conflict
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<Linearization of {} classes>", self.0.classes.len())
+    }
+}
+
 /// The parent model that gives fields through `_inherits`.
 #[pyclass(frozen, eq, hash, module = "om_struct")]
 #[derive(PartialEq, Eq, Hash)]
@@ -198,6 +220,12 @@ impl Model {
     #[getter]
     fn linearization(&self) -> PyResult<Vec<Definition>> {
         Ok(self.get()?.linearization().map(Definition::from).collect())
+    }
+
+    /// The classes that `super()` reaches from one class of the model, that class first.
+    fn linearization_after(&self, definition: &Definition) -> PyResult<Option<Linearization>> {
+        let found = self.get()?.linearization_after(&definition.0.get());
+        Ok(found.map(Linearization))
     }
 
     /// The parent models of `_inherits`.

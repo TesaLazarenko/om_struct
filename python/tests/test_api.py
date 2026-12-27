@@ -482,3 +482,43 @@ def test_extents(project: Project, sources: Sources) -> None:
     path.write_text("", encoding="utf-8")
     with pytest.raises(ChangedFileError, match="was changed"):
         definition.extent.text()
+
+
+def test_classes_right_after_one_is_loaded(sources: Sources) -> None:
+    sources.module("order", ["base"], ORDER)
+    sources.module("extension", ["order"], EXTENSION)
+    snapshot = sources.project().snapshot()
+    order = snapshot.view("extension").model("order")
+    assert order is not None
+    last, first = order.linearization[:2]
+    found = order.linearization_after(last)
+    assert found is not None
+    assert (found.classes, found.has_conflict) == (order.linearization, False)
+    found = order.linearization_after(first)
+    assert found is not None
+    assert found.classes == order.linearization[1:]
+    partner = snapshot.definition_of("odoo.addons.base.models.Partner")
+    assert partner is not None
+    assert order.linearization_after(partner) is None
+
+
+def test_named_version(sources: Sources) -> None:
+    sources.file("odoo/release.py", "version_info = ('saas~18', 3, 0, 'final', 0, '')\n")
+    with pytest.raises(om_struct.UnsupportedVersionError):
+        sources.project()
+    project = Project(sources.root, version="18.0")
+    project.refresh()
+    assert project.version == "18.0"
+    assert project.snapshot().view("base").model("res.partner") is not None
+    with pytest.raises(ValueError, match="unknown version of Odoo: 16.0"):
+        Project(sources.root, version="16.0")
+
+
+def test_snapshot_knows_whether_its_files_changed(project: Project) -> None:
+    snapshot = project.snapshot()
+    before = snapshot.has_changed_files()
+    path = Path(snapshot.modules[-1].definitions[0].location.path)
+    path.write_text(path.read_text() + "\n# more\n")
+
+    assert (before, snapshot.has_changed_files()) == (False, True)
+    assert not project.snapshot().has_changed_files()

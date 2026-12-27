@@ -3,7 +3,7 @@
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
-use om_struct::{AutoInstall, Error, Problem, Project, Unavailability};
+use om_struct::{AutoInstall, Error, Problem, Project, Unavailability, Version};
 
 use crate::sources::Sources;
 
@@ -175,6 +175,18 @@ fn directories_that_cannot_be_opened() {
     let sources = Sources::new("18.0");
     let error = Project::open(sources.odoo(), [sources.path("nowhere")]).unwrap_err();
     assert!(matches!(error, Error::UnreadableDirectory { .. }));
+}
+
+#[test]
+fn sources_read_by_the_rules_of_a_named_version() {
+    let sources = Sources::new("saas~18.3").module("sale", &["base"], "");
+    let named = Version::from_series("18.0").unwrap();
+    let mut project = Project::open_as(sources.odoo(), [sources.path("addons")], named).unwrap();
+    assert_eq!(project.version(), named);
+    let _with_crm = sources.module("crm", &["base"], "");
+    project.refresh().unwrap();
+    assert_eq!(project.version(), named);
+    assert!(project.snapshot().module("crm").is_some());
 }
 
 #[test]

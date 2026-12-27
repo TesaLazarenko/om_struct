@@ -311,12 +311,12 @@ fn show(module: &str) -> Result<(), om_struct::Error> {
 
 | Тип | Методи |
 |---|---|
-| `Project` | `open(odoo, addons)`, `version()`, `snapshot()`, `refresh()`, `fingerprint(модуль)` |
-| `Snapshot` | `version()`, `view(назва)`, `view_all()`, `modules()`, `module(назва)`, `module_of(шлях)`, `definition_of("odoo.addons.sale.models.sale_order.SaleOrder")`, `problems()` |
+| `Project` | `open(odoo, addons)`, `open_as(odoo, addons, версія)`, `version()`, `snapshot()`, `refresh()`, `fingerprint(модуль)` |
+| `Snapshot` | `version()`, `view(назва)`, `view_all()`, `modules()`, `module(назва)`, `module_of(шлях)`, `definition_of("odoo.addons.sale.models.sale_order.SaleOrder")`, `problems()`, `has_changed_files()` |
 | `View` | `snapshot()`, `model(назва)`, `models()`, `modules()`, `gaps()`, `fingerprint()` |
 | `ModuleRef` | `name()`, `path()`, `depends()`, `auto_install()`, `unavailability()`, `definitions()` |
 | `DefinitionRef` | `module()` (`None` для класів Odoo), `model()`, `inherit()`, `inherits()`, `class_name()`, `qualified_name()`, `location()`, `extent()`, `members()`, `member(назва)`, `detach()` |
-| `ModelRef` | `name()`, `kind()`, `declared_by()`, `linearization()`, `inherits()`, `member(назва)`, `field(назва)`, `method(назва)`, `fields()`, `methods()`, `gaps()` |
+| `ModelRef` | `name()`, `kind()`, `declared_by()`, `linearization()`, `linearization_after(клас)`, `inherits()`, `member(назва)`, `field(назва)`, `method(назва)`, `fields()`, `methods()`, `gaps()` |
 | `FieldRef` | `name()`, `model()`, `kind()`, `definitions()`, `delegation()`, `argument(назва)`, `arguments()`, `comodel()`, `related_field()`, `has_unpack()` |
 | `MethodRef` | `name()`, `model()`, `binding()`, `signature()`, `definitions()` |
 | `AttributeRef` | `name()`, `model()`, `definitions()` |
@@ -327,6 +327,12 @@ fn show(module: &str) -> Result<(), om_struct::Error> {
 
 - `detach()` дає `Definition`, яке володіє своїм знімком: так клас можна зберегти довше за посилання.
 - `Snapshot` і `View` рівні лише своїм копіям.
+- `linearization_after(клас)` це порядок класів одразу після того, як Odoo завантажила цей клас: себе він має першим, а
+  пізніших розширень не бачить. Це потрібно тому, хто перевіряє один клас, наприклад mypy.
+- `has_changed_files()` порівнює розмір і час зміни файлів, які знімок прочитав або марно шукав. Це значно дешевше за
+  новий знімок; маніфестів не бачить, для них є `refresh()`.
+- `open_as` читає сорці за правилами названої версії. Він потрібен, коли `release.py` називає проміжну версію
+  (`saas~18.3`) або її там немає; `open` на таких сорцях дає `Error::UnsupportedVersion`.
 - `location()` це місце **назви**, `extent()` це **цілі рядки** всього визначення: від першого декоратора до останнього
   оператора. Коментарі над визначенням і після його останнього оператора туди не входять, хвостовий коментар рядка
   входить. Член, якому дали значення поза тілом класу (`setattr(Rule, 'global', …)`), має рядки цього присвоєння.

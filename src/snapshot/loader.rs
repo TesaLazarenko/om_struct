@@ -35,6 +35,8 @@ pub(crate) struct Loaded {
     /// All classes by their dotted names.
     pub(crate) classes: BTreeMap<Name, ClassHandle>,
     pub(crate) broken: Vec<BrokenFile>,
+    /// The files that imports lead to, read or not; without a stamp when there is no such file.
+    pub(super) looked_for: Vec<(PathBuf, Option<Stamp>)>,
     /// Modules that replace the functions of Odoo that build models, with the file.
     pub(crate) patches: BTreeMap<Name, Arc<Path>>,
     /// Modules that add members to classes from other files, with the dotted names of these.
@@ -233,10 +235,10 @@ impl<'l> Loader<'l> {
         exists
     }
 
-    fn source(&self, dotted: &str) -> Option<Source> {
+    fn source(&mut self, dotted: &str) -> Option<Source> {
         let path = self.path(dotted)?;
         let package = path.join("__init__.py");
-        if let Some(stamp) = Stamp::of(&package) {
+        if let Some(stamp) = self.look_for(&package) {
             return Some(Source::File {
                 path: package,
                 stamp,
@@ -246,7 +248,7 @@ impl<'l> Loader<'l> {
         let mut file = path.clone().into_os_string();
         file.push(".py");
         let file = PathBuf::from(file);
-        if let Some(stamp) = Stamp::of(&file) {
+        if let Some(stamp) = self.look_for(&file) {
             return Some(Source::File {
                 path: file,
                 stamp,
@@ -254,6 +256,12 @@ impl<'l> Loader<'l> {
             });
         }
         path.is_dir().then_some(Source::Folder)
+    }
+
+    fn look_for(&mut self, path: &Path) -> Option<Stamp> {
+        let stamp = Stamp::of(path);
+        self.loaded.looked_for.push((path.to_owned(), stamp));
+        stamp
     }
 
     fn path(&self, dotted: &str) -> Option<PathBuf> {

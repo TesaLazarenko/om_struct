@@ -2,26 +2,25 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Model, ModelKind, Registry};
+use super::{Model, ModelKind, Node, Registry, Step};
 use crate::gap::Gap;
 use crate::linearize::merge_or_list;
 use crate::snapshot::{ClassHandle, ModelName, SnapshotData};
 use crate::text::Name;
 use crate::value::Value;
 
-/// A base of a model: another model by its position or a class.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Node {
-    Model(usize),
-    Class(ClassHandle),
-}
-
 /// A model while its definitions are being added.
 #[derive(Default)]
 struct Draft {
     name: Name,
-    bases: Vec<Node>,
+    steps: Vec<Step>,
     gaps: Vec<Gap>,
+}
+
+impl Draft {
+    fn bases(&self) -> &[Node] {
+        self.steps.last().map_or(&[], |step| &step.bases)
+    }
 }
 
 #[derive(Default)]
@@ -76,11 +75,10 @@ impl Assembly {
         let own = (extends && !parents.contains(name)).then(|| name.clone());
         for parent in own.iter().chain(parents).chain(&implicit) {
             if parent == name {
-                let current = self.drafts.get(position).map(|draft| draft.bases.clone());
-                current
-                    .into_iter()
-                    .flatten()
-                    .for_each(|base| add_last(&mut bases, base));
+                let current = self.drafts.get(position).map_or(&[][..], Draft::bases);
+                for base in current {
+                    add_last(&mut bases, base.clone());
+                }
             } else if let Some(position) = self.positions.get(parent) {
                 add_last(&mut bases, Node::Model(*position));
             } else {
@@ -91,7 +89,10 @@ impl Assembly {
             }
         }
         if let Some(draft) = self.drafts.get_mut(position) {
-            draft.bases = bases;
+            draft.steps.push(Step {
+                class: class.clone(),
+                bases,
+            });
             draft.gaps.extend(gaps);
         }
     }
@@ -117,24 +118,15 @@ impl Assembly {
         let parts = self.drafts.into_iter().zip(orders).zip(inherits);
         let models = parts.map(|((draft, order), inherits)| {
             let order = order.unwrap_or_default();
-            let parents = order.iter().filter_map(|node| match node {
-                Node::Model(position) => Some(*position),
-                Node::Class(_) => None,
-            });
             let mut model = Model {
                 name: draft.name,
                 kind: ModelKind::Regular,
-                ancestors: parents.skip(1).collect(),
-                linearization: Vec::new(),
+                linearization: classes(&order),
+                order,
+                steps: draft.steps,
                 inherits,
                 gaps: draft.gaps,
             };
-            model
-                .linearization
-                .extend(order.into_iter().filter_map(|node| match node {
-                    Node::Class(class) => Some(class),
-                    Node::Model(_) => None,
-                }));
             model.kind = kind(&model.linearization);
             if delegates_through_fields {
                 model.add_delegating_fields();
@@ -157,30 +149,15 @@ impl Assembly {
         let Some(draft) = self.drafts.get(position) else {
             return Vec::new();
         };
-        let bases = draft.bases.clone();
+        let bases = draft.bases().to_vec();
         waiting.insert(position);
-        let mut is_ordered = true;
-        let mut sequences = Vec::with_capacity(bases.len() + 1);
-        for base in &bases {
-            sequences.push(match base {
-                Node::Model(parent) if waiting.contains(parent) => {
-                    is_ordered = false;
-                    continue;
-                }
-                Node::Model(parent) => self.order(*parent, waiting),
-                Node::Class(class) => {
-                    is_ordered &= !class.has_conflict;
-                    let ancestry = class.ancestry.iter().cloned().map(Node::Class);
-                    std::iter::once(base.clone()).chain(ancestry).collect()
-                }
-            });
-        }
-        sequences.push(bases);
+        let (rest, is_exact) = merge_bases(bases, |parent| {
+            (!waiting.contains(&parent)).then(|| self.order(parent, waiting))
+        });
         waiting.remove(&position);
-        let (rest, has_order) = merge_or_list(sequences);
         let order: Vec<_> = std::iter::once(Node::Model(position)).chain(rest).collect();
         if let Some(draft) = self.drafts.get_mut(position)
-            && !(is_ordered && has_order)
+            && !is_exact
         {
             draft.gaps.push(Gap::InheritanceConflict {
                 model: draft.name.clone(),
@@ -215,10 +192,7 @@ impl Assembly {
         }
         waiting.push(position);
         let mut result = Vec::new();
-        let bases = self
-            .drafts
-            .get(position)
-            .map_or(&[][..], |draft| &draft.bases);
+        let bases = self.drafts.get(position).map_or(&[][..], Draft::bases);
         for base in bases.iter().rev() {
             let pairs = match base {
                 Node::Model(parent) => self.delegation(*parent, known, waiting),
@@ -234,6 +208,41 @@ impl Assembly {
         }
         result
     }
+}
+
+/// The order of everything above a model with these bases and whether Python would accept it.
+/// `order_of` gives nothing for a parent that inherits the model itself.
+pub(super) fn merge_bases(
+    bases: Vec<Node>,
+    mut order_of: impl FnMut(usize) -> Option<Vec<Node>>,
+) -> (Vec<Node>, bool) {
+    let mut is_exact = true;
+    let mut sequences = Vec::with_capacity(bases.len() + 1);
+    for base in &bases {
+        match base {
+            Node::Model(parent) => match order_of(*parent) {
+                Some(order) => sequences.push(order),
+                None => is_exact = false,
+            },
+            Node::Class(class) => {
+                is_exact &= !class.has_conflict;
+                let ancestry = class.ancestry.iter().cloned().map(Node::Class);
+                sequences.push(std::iter::once(base.clone()).chain(ancestry).collect());
+            }
+        }
+    }
+    sequences.push(bases);
+    let (order, has_order) = merge_or_list(sequences);
+    (order, is_exact && has_order)
+}
+
+/// The classes of an order without the models between them.
+pub(super) fn classes(order: &[Node]) -> Vec<ClassHandle> {
+    let classes = order.iter().filter_map(|node| match node {
+        Node::Class(class) => Some(class.clone()),
+        Node::Model(_) => None,
+    });
+    classes.collect()
 }
 
 /// Adds a base at the end; a repeated base moves there.

@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use om_struct::Version;
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use crate::definition::{Definition, Module};
@@ -23,9 +25,22 @@ impl Project {
 #[pymethods]
 impl Project {
     #[new]
-    #[pyo3(signature = (odoo, addons=Vec::new()), text_signature = "(odoo, addons=())")]
-    fn new(python: Python<'_>, odoo: PathBuf, addons: Vec<PathBuf>) -> PyResult<Self> {
-        let project = python.detach(|| om_struct::Project::open(odoo, addons));
+    #[pyo3(signature = (odoo, addons=Vec::new(), *, version=None), text_signature = "(odoo, addons=(), *, version=None)")]
+    fn new(
+        python: Python<'_>,
+        odoo: PathBuf,
+        addons: Vec<PathBuf>,
+        version: Option<&str>,
+    ) -> PyResult<Self> {
+        let known = |series| {
+            let unknown = || PyValueError::new_err(format!("unknown version of Odoo: {series}"));
+            Version::from_series(series).ok_or_else(unknown)
+        };
+        let version = version.map(known).transpose()?;
+        let project = python.detach(|| match version {
+            Some(version) => om_struct::Project::open_as(odoo, addons, version),
+            None => om_struct::Project::open(odoo, addons),
+        });
         let project = project.map_err(|error| to_python(&error))?;
         Ok(Self(Mutex::new(project)))
     }
@@ -86,6 +101,11 @@ impl Snapshot {
     /// The models with every module that Odoo can load.
     fn view_all(&self, python: Python<'_>) -> View {
         View(python.detach(|| self.0.view_all()))
+    }
+
+    /// Whether a Python file that the snapshot read is another one now.
+    fn has_changed_files(&self, python: Python<'_>) -> bool {
+        python.detach(|| self.0.has_changed_files())
     }
 
     /// The modules with a readable manifest in the order of loading.

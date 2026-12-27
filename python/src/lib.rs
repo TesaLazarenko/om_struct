@@ -26,7 +26,7 @@ mod _native {
         UnsupportedVersionError,
     };
     #[pymodule_export]
-    use crate::model::{Attribute, Delegation, Field, Lookup, Method, Model, View};
+    use crate::model::{Attribute, Delegation, Field, Linearization, Lookup, Method, Model, View};
     #[pymodule_export]
     use crate::project::{Project, Snapshot};
     #[pymodule_export]

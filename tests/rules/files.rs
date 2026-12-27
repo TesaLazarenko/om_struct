@@ -76,6 +76,33 @@ class Order(models.Model):
     drop(sources);
 }
 
+#[test]
+fn a_snapshot_knows_whether_its_files_changed() {
+    let sources = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "try:\n    from . import later\nexcept ImportError:\n    pass\n",
+        )
+        .file("addons/order/unused.py", "");
+    let snapshot = sources.snapshot();
+    assert!(!snapshot.has_changed_files());
+    let sources = sources.file("addons/order/unused.py", "size = 1\n");
+    assert!(!snapshot.has_changed_files());
+    let sources = sources.file("addons/order/later.py", "");
+    assert!(snapshot.has_changed_files());
+    let snapshot = sources.snapshot();
+    assert!(!snapshot.has_changed_files());
+    fs::remove_file(sources.path("addons/order/later.py")).unwrap();
+    assert!(snapshot.has_changed_files());
+    let snapshot = sources.snapshot();
+    let sources = sources.file("addons/order/models/__init__.py", "");
+    assert!(snapshot.has_changed_files());
+    let snapshot = sources.snapshot();
+    let _sources = sources.file("addons/order/models/__init__.py", "size = 1\n");
+    assert!(snapshot.has_changed_files());
+}
+
 fn rust_files(directory: &Path, found: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(directory).unwrap() {
         let path = entry.unwrap().path();

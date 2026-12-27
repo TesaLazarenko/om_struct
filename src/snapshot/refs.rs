@@ -78,6 +78,10 @@ impl<'v> DefinitionRef<'v> {
         Self { snapshot, class }
     }
 
+    pub(crate) fn handle(&self) -> &'v ClassHandle {
+        self.class
+    }
+
     /// The same class without a borrow, for places that cannot hold a lifetime.
     #[must_use]
     pub fn detach(&self) -> Definition {

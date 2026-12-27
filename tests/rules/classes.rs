@@ -378,3 +378,74 @@ class Partner(models.Model):
     let names: Vec<_> = declared.map(|module| module.name()).collect();
     assert_eq!(names, ["base"]);
 }
+
+#[test]
+fn a_class_reaches_what_was_loaded_before_it() {
+    let view = Sources::new("18.0")
+        .module(
+            "mail",
+            &["base"],
+            "
+class Thread(models.AbstractModel):
+    _name = 'mail.thread'
+
+class Order(models.Model):
+    _name = 'order'
+    _inherit = 'mail.thread'
+
+class First(models.Model):
+    _inherit = 'order'
+
+class Second(models.Model):
+    _name = 'order'
+    _inherit = ['order', 'missing']
+
+class ThreadExtension(models.AbstractModel):
+    _inherit = 'mail.thread'
+",
+        )
+        .view("mail");
+    let order = model(&view, "order");
+    let after = |class: &str| {
+        let class = view.snapshot().definition_of(class)?;
+        let found = order.linearization_after(&class)?;
+        assert!(!found.has_conflict);
+        let names = found.classes.iter().filter_map(|class| {
+            let class = class.get();
+            class.module().map(|_| class.class_name().to_owned())
+        });
+        Some(names.collect::<Vec<_>>().join(" "))
+    };
+    let first = "First Order ThreadExtension Thread Base";
+    assert_eq!(after("odoo.addons.mail.models.First").unwrap(), first);
+    let second = after("odoo.addons.mail.models.Second").unwrap();
+    assert_eq!(second, format!("Second {first}"));
+    assert_eq!(after("odoo.addons.mail.models.Thread"), None);
+}
+
+#[test]
+fn a_class_with_contradicting_parents_has_a_conflict() {
+    let view = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "
+class A(models.AbstractModel):
+    _name = 'a'
+
+class B(models.AbstractModel):
+    _name = 'b'
+    _inherit = 'a'
+
+class Order(models.Model):
+    _name = 'order'
+    _inherit = ['a', 'b']
+",
+        )
+        .view("order");
+    let class = view
+        .snapshot()
+        .definition_of("odoo.addons.order.models.Order");
+    let found = model(&view, "order").linearization_after(&class.unwrap());
+    assert!(found.unwrap().has_conflict);
+}

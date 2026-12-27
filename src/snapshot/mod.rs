@@ -19,7 +19,7 @@ pub(crate) use self::class::{Class, ClassHandle, Member};
 pub use self::extent::Extent;
 pub(crate) use self::loader::BrokenFile;
 use self::loader::{Loaded, Loader};
-use self::prefetch::prefetch;
+use self::prefetch::{is_any_changed, prefetch};
 pub use self::refs::{Definition, DefinitionRef, MemberDefinitionRef, ModuleRef};
 use crate::error::Error;
 use crate::problem::Problem;
@@ -71,6 +71,14 @@ impl Snapshot {
 
     pub(crate) fn data(&self) -> &SnapshotData {
         &self.data
+    }
+
+    /// Whether a Python file that the snapshot read, or looked for in vain, is another one now:
+    /// its size or time of change differs, it appeared or disappeared. Much cheaper than a new
+    /// snapshot. New and changed manifests do not count.
+    #[must_use]
+    pub fn has_changed_files(&self) -> bool {
+        is_any_changed(&self.data.loaded.looked_for)
     }
 
     /// The version of Odoo.

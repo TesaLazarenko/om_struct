@@ -1,6 +1,6 @@
-//! Parses files ahead in several threads. The loader then finds them in the cache.
+//! Work with many files in several threads. The loader finds those parsed ahead in the cache.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
@@ -17,8 +17,7 @@ const NOT_IMPORTED: [&str; 5] = ["tests", "static", "migrations", "upgrades", "n
 /// Parses the files of Odoo itself and those that modules most probably import. A wrong guess
 /// costs only time, but with one processor that is time lost.
 pub(super) fn prefetch(layout: &Layout, cache: &FileCache<FileFacts>) {
-    let threads = thread::available_parallelism().map_or(1, usize::from);
-    if threads == 1 {
+    if thread_count() == 1 {
         return;
     }
     let core = layout.odoo.join("odoo");
@@ -31,11 +30,39 @@ pub(super) fn prefetch(layout: &Layout, cache: &FileCache<FileFacts>) {
         }
     };
     thread::scope(|scope| {
-        for _ in 0..threads.min(MAX_THREADS) {
+        for _ in 0..thread_count() {
             // The loader reads the files itself when a thread cannot start.
             let _ = thread::Builder::new().spawn_scoped(scope, work);
         }
     });
+}
+
+/// Whether one of the files has another stamp now.
+pub(super) fn is_any_changed(files: &[(PathBuf, Option<Stamp>)]) -> bool {
+    let is_changed = |(path, stamp): &(PathBuf, Option<Stamp>)| Stamp::of(path) != *stamp;
+    let part = files.len().div_ceil(thread_count()).max(1);
+    thread::scope(|scope| {
+        let search = |files: &'_ [_]| files.iter().any(is_changed);
+        let mut parts = files.chunks(part);
+        let own = parts.next().unwrap_or_default();
+        let others: Vec<_> = parts
+            .map(|files| {
+                let started = thread::Builder::new().spawn_scoped(scope, move || search(files));
+                (files, started)
+            })
+            .collect();
+        let is_own_changed = search(own);
+        others
+            .into_iter()
+            .fold(is_own_changed, |found, (files, started)| {
+                let other = started.ok().and_then(|thread| thread.join().ok());
+                found | other.unwrap_or_else(|| search(files))
+            })
+    })
+}
+
+fn thread_count() -> usize {
+    thread::available_parallelism().map_or(1, |count| count.get().min(MAX_THREADS))
 }
 
 fn read_folder(folder: &Path, cache: &FileCache<FileFacts>) {

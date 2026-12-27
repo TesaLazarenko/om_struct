@@ -44,7 +44,9 @@ pub(crate) struct WrittenModel<'c> {
 }
 
 impl Version {
-    pub(crate) fn from_series(series: &str) -> Option<Self> {
+    /// The version by its series: `18.0`.
+    #[must_use]
+    pub fn from_series(series: &str) -> Option<Self> {
         match series {
             "17.0" => Some(Self::V17),
             "18.0" => Some(Self::V18),

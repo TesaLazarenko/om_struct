@@ -83,7 +83,7 @@ impl Module {
 /// One `class` statement.
 #[pyclass(frozen, eq, hash, module = "om_struct")]
 #[derive(PartialEq, Eq, Hash)]
-pub(crate) struct Definition(om_struct::Definition);
+pub(crate) struct Definition(pub(crate) om_struct::Definition);
 
 impl From<DefinitionRef<'_>> for Definition {
     fn from(definition: DefinitionRef<'_>) -> Self {

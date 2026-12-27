@@ -78,9 +78,15 @@ class Project:
     Opening reads only manifests. Files with models are read by `snapshot`.
     """
 
-    def __new__(cls, odoo: _Path, addons: Sequence[_Path] = ...) -> Project:
+    def __new__(
+        cls, odoo: _Path, addons: Sequence[_Path] = ..., *, version: str | None = None
+    ) -> Project:
         """`odoo` is the directory with the package `odoo`: a clone of the repository or
-        `site-packages`. Its own `addons` are added automatically."""
+        `site-packages`. Its own `addons` are added automatically.
+
+        `version`, such as `"18.0"`, names the rules to read the sources by. Without it
+        `release.py` tells the version and an intermediate one is an `UnsupportedVersionError`.
+        """
 
     @property
     def version(self) -> str:
@@ -121,6 +127,13 @@ class Snapshot:
 
     def view_all(self) -> View:
         """The models with every module that Odoo can load."""
+
+    def has_changed_files(self) -> bool:
+        """Whether a Python file that the snapshot read, or looked for in vain, is another one now.
+
+        Its size or time of change differs, it appeared or disappeared. Much cheaper than a new
+        snapshot. New and changed manifests do not count.
+        """
 
     @property
     def modules(self) -> list[Module]:
@@ -356,6 +369,11 @@ class Model:
     def linearization(self) -> list[Definition]:
         """The classes of the model in the order of attribute lookup."""
 
+    def linearization_after(self, definition: Definition) -> Linearization | None:
+        """The classes that `super()` reaches from one class of the model, that class first: the
+        model as it is right after the class is loaded. Its parents are complete, because Odoo
+        extends them in place. `None` when the class is not one of the model."""
+
     @property
     def inherits(self) -> list[Delegation]:
         """The parent models of `_inherits`."""
@@ -469,6 +487,19 @@ class Attribute:
     @property
     def definitions(self) -> list[MemberDefinition]:
         """All definitions, the one that wins first."""
+
+@final
+class Linearization:
+    """The classes of a model in the order of attribute lookup."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    @property
+    def classes(self) -> list[Definition]:
+        """The classes, the nearest first."""
+
+    @property
+    def has_conflict(self) -> bool:
+        """Whether Python refuses to order the classes, so that `classes` only lists them."""
 
 @final
 class Delegation:

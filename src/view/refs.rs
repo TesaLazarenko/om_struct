@@ -7,7 +7,7 @@ use super::{Model, ModelKind, ViewData};
 use crate::gap::{Gap, Lookup};
 use crate::member::{Binding, FieldFacts, MemberContent, MethodFacts, Signature};
 use crate::rules::Version;
-use crate::snapshot::{DefinitionRef, MemberDefinitionRef, ModelName, ModuleRef};
+use crate::snapshot::{Definition, DefinitionRef, MemberDefinitionRef, ModelName, ModuleRef};
 
 /// A model as the view sees it.
 #[derive(Clone, Copy)]
@@ -24,6 +24,16 @@ pub struct Delegation<'v> {
     pub field: &'v str,
     /// The parent model. It may itself get the field from another model.
     pub model: &'v str,
+}
+
+/// The classes of a model in the order in which Python looks attributes up.
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Linearization {
+    /// The classes, the nearest first.
+    pub classes: Vec<Definition>,
+    /// Whether Python refuses to order the classes, so that `classes` only lists them.
+    pub has_conflict: bool,
 }
 
 impl<'v> ModelRef<'v> {
@@ -76,6 +86,22 @@ impl<'v> ModelRef<'v> {
         let snapshot = &self.view.snapshot;
         let classes = self.model.linearization.iter();
         classes.map(move |class| DefinitionRef::new(snapshot, class))
+    }
+
+    /// The classes that `super()` reaches from one class of the model, that class first: the model
+    /// as it is right after the class is loaded. `None` when the class is not one of the model.
+    #[must_use]
+    pub fn linearization_after(&self, class: &DefinitionRef<'_>) -> Option<Linearization> {
+        let registry = &self.view.registry;
+        let (classes, is_exact) = registry.linearization_after(self.model, class.handle())?;
+        let snapshot = &self.view.snapshot;
+        let classes = classes
+            .iter()
+            .map(|class| DefinitionRef::new(snapshot, class).detach());
+        Some(Linearization {
+            classes: classes.collect(),
+            has_conflict: !is_exact,
+        })
     }
 
     /// The parent models of `_inherits` with the fields that lead to them.

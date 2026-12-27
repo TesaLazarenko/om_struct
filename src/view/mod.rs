@@ -11,8 +11,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use self::assemble::{assemble, set_parent};
-pub use self::refs::{AttributeRef, Delegation, FieldRef, MemberRef, MethodRef, ModelRef};
+use self::assemble::{assemble, classes, merge_bases, set_parent};
+pub use self::refs::{
+    AttributeRef, Delegation, FieldRef, Linearization, MemberRef, MethodRef, ModelRef,
+};
 use crate::gap::{Gap, Lookup};
 use crate::member::{FieldFacts, MemberContent};
 use crate::snapshot::{ClassHandle, ModuleRef, Snapshot};
@@ -56,12 +58,28 @@ pub enum ModelKind {
     Transient,
 }
 
+/// A base of a model: another model by its position or a class.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Node {
+    Model(usize),
+    Class(ClassHandle),
+}
+
+/// The bases that a model has right after one of its classes is loaded.
+#[derive(Debug)]
+struct Step {
+    class: ClassHandle,
+    bases: Vec<Node>,
+}
+
 #[derive(Debug)]
 struct Model {
     name: Name,
     kind: ModelKind,
-    /// The models it inherits from, nearest first.
-    ancestors: Vec<usize>,
+    /// The model itself, its classes and the models it inherits from as Python orders them.
+    order: Vec<Node>,
+    /// One step for each class, in the order of loading.
+    steps: Vec<Step>,
     /// The classes in the order of attribute lookup.
     linearization: Vec<ClassHandle>,
     /// `_inherits`: parent models with the fields that lead to them.
@@ -186,9 +204,33 @@ impl Registry {
     fn model(&self, name: &str) -> Option<&Model> {
         self.models.get(*self.positions.get(name)?)
     }
+
+    /// The classes of a model right after one of them is loaded and whether Python accepts the
+    /// order. Its parents are complete: Odoo extends them in place.
+    fn linearization_after(
+        &self,
+        model: &Model,
+        class: &ClassHandle,
+    ) -> Option<(Vec<ClassHandle>, bool)> {
+        let step = model.steps.iter().find(|step| step.class == *class)?;
+        let itself = model.order.first()?;
+        let (order, is_exact) = merge_bases(step.bases.clone(), |parent| {
+            let order = &self.models.get(parent)?.order;
+            (!order.contains(itself)).then(|| order.clone())
+        });
+        Some((classes(&order), is_exact))
+    }
 }
 
 impl Model {
+    /// The models it inherits from, nearest first.
+    fn ancestors(&self) -> impl Iterator<Item = usize> {
+        self.order.iter().skip(1).filter_map(|node| match node {
+            Node::Model(position) => Some(*position),
+            Node::Class(_) => None,
+        })
+    }
+
     /// The definitions of a field, the final one first.
     fn field_definitions<'m>(&'m self, name: &str) -> impl Iterator<Item = &'m FieldFacts> {
         let members = self

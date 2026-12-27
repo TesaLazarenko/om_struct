@@ -25,6 +25,8 @@ use crate::text::Name;
 #[derive(Clone, Debug)]
 pub struct Project {
     addons: Vec<PathBuf>,
+    /// The version that the caller names; otherwise `release.py` tells it.
+    version: Option<Version>,
     layout: Arc<Layout>,
     caches: Arc<Caches>,
 }
@@ -72,14 +74,41 @@ impl Project {
         Addons: IntoIterator,
         Addons::Item: AsRef<Path>,
     {
+        Self::read(odoo.as_ref(), addons, None)
+    }
+
+    /// The same for sources whose `release.py` names no supported version, such as those of an
+    /// intermediate one: they are read by the rules of `version`.
+    ///
+    /// # Errors
+    ///
+    /// The same as for [`Self::open`], but the version is not checked.
+    pub fn open_as<Addons>(
+        odoo: impl AsRef<Path>,
+        addons: Addons,
+        version: Version,
+    ) -> Result<Self, Error>
+    where
+        Addons: IntoIterator,
+        Addons::Item: AsRef<Path>,
+    {
+        Self::read(odoo.as_ref(), addons, Some(version))
+    }
+
+    fn read<Addons>(odoo: &Path, addons: Addons, version: Option<Version>) -> Result<Self, Error>
+    where
+        Addons: IntoIterator,
+        Addons::Item: AsRef<Path>,
+    {
         let addons: Vec<_> = addons
             .into_iter()
             .map(|path| absolute(path.as_ref()))
             .collect();
         let caches = Caches::default();
-        let layout = Layout::read(&absolute(odoo.as_ref()), &addons, &caches.manifests)?;
+        let layout = Layout::read(&absolute(odoo), &addons, version, &caches.manifests)?;
         Ok(Self {
             addons,
+            version,
             layout: Arc::new(layout),
             caches: Arc::new(caches),
         })
@@ -122,15 +151,25 @@ impl Project {
     ///
     /// The same as for [`Project::open`]; the project stays as it was.
     pub fn refresh(&mut self) -> Result<(), Error> {
-        let layout = Layout::read(&self.layout.odoo, &self.addons, &self.caches.manifests)?;
+        let layout = Layout::read(
+            &self.layout.odoo,
+            &self.addons,
+            self.version,
+            &self.caches.manifests,
+        )?;
         self.layout = Arc::new(layout);
         Ok(())
     }
 }
 
 impl Layout {
-    fn read(odoo: &Path, addons: &[PathBuf], cache: &ManifestCache) -> Result<Self, Error> {
-        let version = read_version(odoo)?;
+    fn read(
+        odoo: &Path,
+        addons: &[PathBuf],
+        version: Option<Version>,
+        cache: &ManifestCache,
+    ) -> Result<Self, Error> {
+        let version = version.map_or_else(|| read_version(odoo), Ok)?;
         let mut scan = Scan {
             version,
             cache,

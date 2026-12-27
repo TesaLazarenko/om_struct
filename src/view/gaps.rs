@@ -125,8 +125,8 @@ fn pass_to_heirs(registry: &mut Registry) {
             .inherits
             .iter()
             .filter_map(|(parent, _)| registry.positions.get(parent));
-        for parent in model.ancestors.iter().chain(delegated) {
-            heirs.entry(*parent).or_default().push(position);
+        for parent in model.ancestors().chain(delegated.copied()) {
+            heirs.entry(parent).or_default().push(position);
         }
     }
     let sources: Vec<_> = registry
