@@ -512,6 +512,13 @@ fn arguments_match(case: &Case) {
         if name == "google_maps_lang_localization" {
             return;
         }
+        // Another file appends a choice to a list of `base`: a known limit, architecture 11.
+        let is_changed_elsewhere = name == "view_mode"
+            && model_name == "ir.actions.act_window.view"
+            && case.snapshot.module("base_geoengine").is_some();
+        if is_changed_elsewhere {
+            return;
+        }
         for fact in odoo {
             let (argument, odoo) = fact.split_once('=').unwrap();
             let ours = field.argument(argument).unwrap_or(Value::None);

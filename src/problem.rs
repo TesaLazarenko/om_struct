@@ -19,6 +19,12 @@ pub enum Problem {
         /// The module that is not.
         ignored: PathBuf,
     },
+    /// An addons directory without a single module: perhaps the path of a module itself or of the
+    /// directory above was given.
+    NoModules {
+        /// The directory.
+        path: PathBuf,
+    },
     /// A manifest cannot be read, so the module has no view.
     UnreadableManifest {
         /// The module.
@@ -56,6 +62,7 @@ impl Problem {
     pub fn kind(&self) -> &'static str {
         match self {
             Self::DuplicateModule { .. } => "DuplicateModule",
+            Self::NoModules { .. } => "NoModules",
             Self::UnreadableManifest { .. } => "UnreadableManifest",
             Self::UnavailableModule { .. } => "UnavailableModule",
             Self::UnreadableFile { .. } => "UnreadableFile",
@@ -70,7 +77,7 @@ impl Problem {
             Self::UnreadableManifest { module, .. } | Self::UnavailableModule { module, .. } => {
                 Some(module)
             }
-            Self::UnreadableFile { .. } => None,
+            Self::NoModules { .. } | Self::UnreadableFile { .. } => None,
         }
     }
 
@@ -79,7 +86,8 @@ impl Problem {
     pub fn path(&self) -> &Path {
         match self {
             Self::DuplicateModule { ignored, .. } => ignored,
-            Self::UnreadableManifest { path, .. }
+            Self::NoModules { path }
+            | Self::UnreadableManifest { path, .. }
             | Self::UnavailableModule { path, .. }
             | Self::UnreadableFile { path, .. } => path,
         }
@@ -109,6 +117,11 @@ impl fmt::Display for Problem {
                 "{}: module {name} is already used from {}",
                 ignored.display(),
                 used.display()
+            ),
+            Self::NoModules { path } => write!(
+                formatter,
+                "{}: no directory in it has a __manifest__.py, so it gives no modules",
+                path.display()
             ),
             Self::UnreadableManifest {
                 path,

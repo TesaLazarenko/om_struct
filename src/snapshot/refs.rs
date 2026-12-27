@@ -44,6 +44,9 @@ impl<'v> ModuleRef<'v> {
     }
 
     /// Whether Odoo installs the module by itself, and after which modules.
+    ///
+    /// Since 18.0 Odoo installs a module with `countries` in its manifest only for companies of
+    /// these countries. That is not told here.
     #[must_use]
     pub fn auto_install(&self) -> &'v AutoInstall {
         &self.module.manifest.auto_install

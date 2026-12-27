@@ -111,7 +111,8 @@ impl View {
         &self.data.snapshot
     }
 
-    /// The model with this name.
+    /// The model with this name. It is found also when visible modules only extend it, see
+    /// [`ModelRef::declared_by`].
     #[must_use]
     pub fn model(&self, name: &str) -> Lookup<ModelRef<'_>> {
         let registry = &self.data.registry;

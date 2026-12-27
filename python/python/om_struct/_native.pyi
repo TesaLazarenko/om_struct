@@ -97,7 +97,8 @@ class Project:
 
         Only names, sizes and times of files are looked at. Manifests count as they were when the
         project was opened or refreshed. The value has 64 bits without a sign and may be stored
-        and compared with the one of another process with the same version of the package.
+        and compared with the one of another process. Another version of the package gives another
+        value. Every call lists the files of all dependencies again.
         """
 
 @final
@@ -149,10 +150,17 @@ class View:
         """The snapshot that the view is made from."""
 
     def model(self, name: str) -> Model | None:
-        """The model; `None` when it is not found. Whether to trust that, `lookup` tells."""
+        """The model; `None` when it is not found. Whether to trust that, `lookup` tells.
+
+        A model that visible modules only extend is found too, see `Model.declared_by`.
+        """
 
     def lookup(self, name: str) -> Lookup:
-        """Whether the model exists."""
+        """Whether some visible class declares or extends the model.
+
+        `FOUND` does not mean that the model is complete: when a module is missing in `depends`,
+        its models may only be extended. Then `Model.declared_by` is empty.
+        """
 
     @property
     def models(self) -> list[Model]:
@@ -201,7 +209,11 @@ class Module:
 
     @property
     def auto_install(self) -> list[str] | None:
-        """The modules after which Odoo installs this one by itself; `None` when it never does."""
+        """The modules after which Odoo installs this one by itself; `None` when it never does.
+
+        Since 18.0 Odoo installs a module with `countries` in its manifest only for companies of
+        these countries. That is not told here.
+        """
 
     @property
     def unavailability(self) -> str | None:
@@ -337,7 +349,8 @@ class Model:
     def kind(self) -> ModelKind: ...
     @property
     def declared_by(self) -> list[Module]:
-        """The modules that declare the model rather than extend it."""
+        """The modules that declare the model rather than extend it. Empty when no visible module
+        does, mostly because of a forgotten `depends`; `gaps` has a `MissingParent` then."""
 
     @property
     def linearization(self) -> list[Definition]:
@@ -405,9 +418,10 @@ class Field:
 
     @property
     def comodel(self) -> str | Computed | None:
-        """The model that a relational field leads to; `Computed` when code or a path in `related`
-        that is not found decides it. `None` for other fields and also for a relational one when no
-        visible module passes it, see `has_unpack` and `Model.gaps`."""
+        """`comodel_name`, the model that a relational field leads to; `Computed` when code or a
+        path in `related` that is not found decides it. `None` when no visible module passes it,
+        see `has_unpack` and `Model.gaps`. Look at `kind` too: a few fields of other kinds pass a
+        `comodel_name` that Odoo ignores."""
 
     @property
     def related_field(self) -> Field | None:
@@ -518,7 +532,7 @@ class Extent:
 
 @final
 class Computed:
-    """A value that needs running code."""
+    """A value that needs running code. It may also stand inside a list, a tuple or a dictionary."""
 
     def __eq__(self, other: object, /) -> bool: ...
     def __hash__(self) -> int: ...
@@ -606,8 +620,8 @@ class Gap:
     @property
     def kind(self) -> str:
         """`UnavailableModule`, `UnreadableFile`, `DynamicModel`, `UnresolvedBase`,
-        `RuntimeMembers`, `ComputedMember`, `PatchedRegistry`, `MissingParent`,
-        `InheritanceConflict`, `AbstractModelField` or `DatabaseName`."""
+        `RuntimeMembers`, `PatchedRegistry`, `MissingParent`, `InheritanceConflict`,
+        `AbstractModelField` or `DatabaseName`."""
 
     @property
     def module(self) -> str | None:
@@ -629,11 +643,12 @@ class Problem:
     __hash__: ClassVar[None]  # type: ignore[assignment]
     @property
     def kind(self) -> str:
-        """`DuplicateModule`, `UnreadableManifest`, `UnavailableModule` or `UnreadableFile`."""
+        """`DuplicateModule`, `NoModules`, `UnreadableManifest`, `UnavailableModule` or
+        `UnreadableFile`."""
 
     @property
     def module(self) -> str | None:
-        """The module at fault."""
+        """The module at fault; `None` for `NoModules` and `UnreadableFile`."""
 
     @property
     def path(self) -> str:

@@ -52,7 +52,9 @@ impl<'v> ModelRef<'v> {
         self.model.kind
     }
 
-    /// The modules that declare the model rather than extend it.
+    /// The modules that declare the model rather than extend it. Empty when no visible module
+    /// does, mostly because of a forgotten `depends`; then [`Self::gaps`] has
+    /// [`Gap::MissingParent`].
     pub fn declared_by(&self) -> impl Iterator<Item = ModuleRef<'v>> + use<'v> {
         let snapshot = &self.view.snapshot;
         let name = &self.model.name;

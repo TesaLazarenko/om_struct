@@ -12,6 +12,7 @@ use crate::files::python_files;
 use crate::project::Layout;
 use crate::syntax::{Breakage, Condition, FileFacts, Statement, Step, mentioned_models};
 use crate::text::Name;
+use crate::value::{MAX_WEIGHT, Value};
 use rustc_hash::FxHashMap;
 
 /// Longer chains of re-exports are taken for a loop.
@@ -50,7 +51,19 @@ enum Target {
         module: Name,
         name: Name,
     },
+    /// A value; what the name stands for only when the name is not unclear.
+    Constant(Arc<Value>),
     Other,
+}
+
+impl Target {
+    /// Something unknown in place of a constant that is reached through an unclear name.
+    fn or_other(self, is_unclear: bool) -> Self {
+        match self {
+            Self::Constant(_) if is_unclear => Self::Other,
+            _ => self,
+        }
+    }
 }
 
 /// A file that is being read.
@@ -59,6 +72,7 @@ pub(super) struct FileContext {
     pub(super) path: Arc<Path>,
     pub(super) stamp: Stamp,
     pub(super) module: Option<Name>,
+    facts: Arc<FileFacts>,
     is_package: bool,
 }
 
@@ -75,6 +89,8 @@ pub(super) struct Loader<'l> {
     pub(super) layout: &'l Layout,
     cache: &'l FileCache<FileFacts>,
     namespaces: FxHashMap<Name, FxHashMap<Name, Target>>,
+    /// Names of each file through which no constant is known, see [`FileFacts::unclear`].
+    unclear: FxHashMap<Name, Arc<BTreeSet<Name>>>,
     /// Whether modules that were only named, not run, have a file.
     existing: FxHashMap<Name, bool>,
     pub(super) loaded: Loaded,
@@ -86,6 +102,7 @@ impl<'l> Loader<'l> {
             layout,
             cache,
             namespaces: FxHashMap::default(),
+            unclear: FxHashMap::default(),
             existing: FxHashMap::default(),
             loaded: Loaded::default(),
         }
@@ -107,6 +124,24 @@ impl<'l> Loader<'l> {
         }
     }
 
+    /// The dotted names that stand for constants in a file, with their values.
+    pub(super) fn constants(
+        &mut self,
+        file: &FileContext,
+        names: &[Name],
+    ) -> Vec<(Name, Arc<Value>)> {
+        if file.facts.has_many_stars {
+            return Vec::new();
+        }
+        let found = names
+            .iter()
+            .filter_map(|name| match self.lookup(&file.dotted, name)? {
+                Target::Constant(value) => Some((name.clone(), value)),
+                _ => None,
+            });
+        found.collect()
+    }
+
     /// A class of Odoo itself by its dotted name.
     pub(super) fn core_class(&mut self, module: &str, name: &str) -> Option<ClassHandle> {
         let member = Target::Member {
@@ -121,30 +156,52 @@ impl<'l> Loader<'l> {
 
     fn lookup(&mut self, file: &Name, dotted: &str) -> Option<Target> {
         let mut parts = dotted.split('.');
-        let first = self.namespaces.get(file)?.get(parts.next()?)?.clone();
-        let mut current = self.resolve(first)?;
+        let first = parts.next()?;
+        let target = self.namespaces.get(file)?.get(first)?.clone();
+        let mut is_unclear = self.is_unclear(file, first);
+        let mut current = self.resolve(target)?;
         for part in parts {
             let Target::Module(module) = current else {
                 return None;
             };
+            is_unclear |= self.is_unclear(&module, part);
             current = self.resolve(Target::Member {
                 module,
                 name: part.into(),
             })?;
         }
-        Some(current)
+        Some(current.or_other(is_unclear))
+    }
+
+    fn is_unclear(&self, file: &Name, name: &str) -> bool {
+        let names = self.unclear.get(file);
+        names.is_some_and(|names| names.contains(name))
+    }
+
+    fn mark_unclear(&mut self, file: &FileContext, name: &Name) {
+        let names = self.unclear.entry(file.dotted.clone()).or_default();
+        Arc::make_mut(names).insert(name.clone());
+    }
+
+    /// Makes a name as unclear as the one of another file or of this one that it stands for.
+    fn follow_unclear(&mut self, file: &FileContext, name: &Name, source: &Name, original: &str) {
+        if self.is_unclear(source, original) {
+            self.mark_unclear(file, name);
+        }
     }
 
     /// Follows re-exports to a module or a class.
     fn resolve(&mut self, target: Target) -> Option<Target> {
         let mut current = target;
+        let mut is_unclear = false;
         for _ in 0..MAX_REEXPORTS {
             let Target::Member { module, name } = &current else {
-                return Some(current);
+                return Some(current.or_other(is_unclear));
             };
             if !is_addon(module) {
                 self.run(module);
             }
+            is_unclear |= self.is_unclear(module, name);
             let found = self
                 .namespaces
                 .get(module)
@@ -252,6 +309,8 @@ impl<'l> Loader<'l> {
             return true;
         };
         let facts = read_facts(self.cache, &path, stamp);
+        self.unclear
+            .insert(dotted.clone(), Arc::clone(&facts.unclear));
         let module = dotted
             .strip_prefix("odoo.addons.")
             .and_then(|rest| rest.split('.').next());
@@ -260,19 +319,20 @@ impl<'l> Loader<'l> {
             path: path.into(),
             stamp,
             module: module.map(Name::from),
+            facts,
             is_package,
         };
-        if let Some(breakage) = &facts.breakage {
+        if let Some(breakage) = &file.facts.breakage {
             self.report(&file, breakage);
         }
-        self.run_steps(&file, &facts.steps);
+        self.run_steps(&file);
         true
     }
 
     /// Runs the statements; handlers of `try` only when something in its body is not found.
-    fn run_steps(&mut self, file: &FileContext, steps: &[Step]) {
+    fn run_steps(&mut self, file: &FileContext) {
         let mut failed = BTreeSet::new();
-        for step in steps {
+        for step in &file.facts.steps {
             let is_skipped = step.conditions.iter().any(
                 |condition| matches!(condition, Condition::Failed(number) if !failed.contains(number)),
             );
@@ -336,12 +396,13 @@ impl<'l> Loader<'l> {
                     return false;
                 };
                 let mut are_found = true;
-                for (name, alias) in names {
-                    let target = self.import_name(file, &source, name, &step.conditions);
+                for (original, alias) in names {
+                    let target = self.import_name(file, &source, original, &step.conditions);
                     are_found &= target.is_some();
-                    if &**name != "*" {
-                        let name = alias.as_ref().unwrap_or(name).clone();
+                    if &**original != "*" {
+                        let name = alias.as_ref().unwrap_or(original).clone();
                         let target = target.unwrap_or(Target::Other);
+                        self.follow_unclear(file, &name, &source, original);
                         self.bind(file, name, Some(target), is_certain);
                     }
                 }
@@ -369,8 +430,25 @@ impl<'l> Loader<'l> {
                 let is_found = found.is_some() || self.is_outside(&file.dotted, target);
                 let is_unclear = !self.is_from_odoo(&file.dotted, target);
                 let found = found.or(is_unclear.then_some(Target::Other));
+                let owner = target.split('.').next().unwrap_or(target);
+                self.follow_unclear(file, name, &file.dotted, owner);
                 self.bind(file, name.clone(), found, is_certain);
                 is_found
+            }
+            Statement::Constant { name, value, outer } => {
+                let known = self.constants(file, outer);
+                let mut value = Arc::clone(value);
+                if !known.is_empty() {
+                    let mut budget = MAX_WEIGHT;
+                    Arc::make_mut(&mut value).fill(&known, &mut budget);
+                }
+                self.bind(
+                    file,
+                    name.clone(),
+                    Some(Target::Constant(value)),
+                    is_certain,
+                );
+                true
             }
             Statement::Rebind(name) => {
                 self.bind(file, name.clone(), Some(Target::Other), is_certain);
@@ -409,10 +487,13 @@ impl<'l> Loader<'l> {
             let known = known.and_then(|known| self.resolve(known));
             let is_unclear = match (&known, &found) {
                 (Some(Target::Class(_)), _) => known != found,
-                (Some(Target::Other), Some(Target::Class(_))) => true,
+                (Some(Target::Constant(_) | Target::Other), Some(Target::Class(_))) => true,
                 _ => false,
             };
             target = target.filter(|_| !is_unclear);
+        }
+        if file.facts.breakage.is_some() {
+            self.mark_unclear(file, &name);
         }
         self.namespaces
             .entry(file.dotted.clone())
@@ -437,10 +518,13 @@ impl<'l> Loader<'l> {
             self.run(source);
             let names = self.namespaces.get(source).cloned().unwrap_or_default();
             let is_certain = !conditions.contains(&Condition::Perhaps);
-            for (name, target) in names {
-                if !name.starts_with('_') {
-                    self.bind(file, name, Some(target), is_certain);
+            let public = names.into_iter().filter(|(name, _)| !name.starts_with('_'));
+            for (name, target) in public {
+                if !conditions.is_empty() {
+                    self.mark_unclear(file, &name);
                 }
+                self.follow_unclear(file, &name, source, &name);
+                self.bind(file, name, Some(target), is_certain);
             }
             return Some(Target::Other);
         }
@@ -492,7 +576,7 @@ impl<'l> Loader<'l> {
         match names.and_then(|names| names.get(first)) {
             None => true,
             Some(Target::Module(module) | Target::Member { module, .. }) => !is_odoo(module),
-            Some(Target::Class(_) | Target::Other) => false,
+            Some(Target::Class(_) | Target::Constant(_) | Target::Other) => false,
         }
     }
 

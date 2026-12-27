@@ -26,6 +26,7 @@ from mypy.types import Instance, Type
 from om_struct import (
     Definition,
     Model,
+    ModelKind,
     OmStructError,
     Project,
     Snapshot,
@@ -61,7 +62,9 @@ def check_path(view: View, model_name: str, path: str) -> str | None:
 
 def what_is_missing(model: Model, name: str) -> str | None:
     if model.lookup(name).status is Status.ABSENT:
-        return f"{model.name} has no field {name}"
+        # A mixin may count on the fields of the models that inherit it.
+        is_mixin = model.kind is ModelKind.ABSTRACT
+        return None if is_mixin else f"{model.name} has no field {name}"
     member = model.member(name)
     if member is None or member.definitions[0].is_computed:
         return None

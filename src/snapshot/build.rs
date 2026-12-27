@@ -9,7 +9,7 @@ use crate::member::{FieldFacts, MemberContent, ParameterKind};
 use crate::rules::{ImplicitField, WrittenModel, names};
 use crate::syntax::{CallFacts, ClassFacts, WrittenContent};
 use crate::text::Name;
-use crate::value::{Argument, Value};
+use crate::value::{Argument, MAX_WEIGHT, Value};
 use rustc_hash::FxHashMap;
 
 /// Bases that add nothing to a model.
@@ -139,7 +139,10 @@ impl Loader<'_> {
                         .entry(&call.callee)
                         .or_insert_with(|| self.callee(file, &call.callee));
                     match callee {
-                        Callee::Field(field) => MemberContent::Field(written_field(field, call)),
+                        Callee::Field(field) => {
+                            let known = self.constants(file, &call.outer);
+                            MemberContent::Field(written_field(field, call, &known))
+                        }
                         Callee::Class => MemberContent::Attribute,
                         Callee::Unknown => {
                             is_computed = true;
@@ -278,11 +281,21 @@ fn positional_parameters(class: &ClassHandle) -> Vec<Name> {
         .collect()
 }
 
-fn written_field(field_class: &FieldClass, call: &CallFacts) -> FieldFacts {
+/// The field that a call creates; `known` are the values of constants from other files.
+fn written_field(
+    field_class: &FieldClass,
+    call: &CallFacts,
+    known: &[(Name, Arc<Value>)],
+) -> FieldFacts {
     let mut positional = field_class.positional.iter();
-    let arguments = call.arguments.iter().map(|argument| Argument {
-        name: argument.name.clone().or_else(|| positional.next().cloned()),
-        value: argument.value.clone(),
+    let mut budget = MAX_WEIGHT;
+    let arguments = call.arguments.iter().map(|argument| {
+        let mut value = argument.value.clone();
+        value.fill(known, &mut budget);
+        Argument {
+            name: argument.name.clone().or_else(|| positional.next().cloned()),
+            value,
+        }
     });
     FieldFacts {
         class: field_class.class.clone(),

@@ -3,21 +3,26 @@
 use ruff_python_ast::{Expr, ExprList, ExprName, ExprTuple, Operator, Stmt, StmtAugAssign, StmtIf};
 use rustc_hash::FxHashMap;
 
+use super::bindings::Bindings;
 use super::evaluate::{Scope, Source, evaluate, sum};
 use crate::text::Name;
-use crate::value::Value;
-
-/// Names of longer values are left as text: a value made of its own copies grows without limit.
-const MAX_WEIGHT: usize = 200_000;
+use crate::value::{MAX_WEIGHT, Value};
 
 /// What the names of a module or of a class stand for. A value that depends on a branch or that
-/// was changed in place is computed.
-#[derive(Default)]
-pub(super) struct Names {
+/// something changes in place is computed.
+pub(super) struct Names<'s> {
+    bindings: &'s Bindings<'s>,
     values: FxHashMap<Name, Value>,
 }
 
-impl Names {
+impl<'s> Names<'s> {
+    pub(super) fn new(bindings: &'s Bindings<'s>) -> Self {
+        Self {
+            bindings,
+            values: FxHashMap::default(),
+        }
+    }
+
     pub(super) fn values(&self) -> &FxHashMap<Name, Value> {
         &self.values
     }
@@ -31,7 +36,7 @@ impl Names {
         let differs = |known: &Value| *known != value;
         let is_unclear = !is_certain && self.values.get(name).is_some_and(differs);
         let mut budget = MAX_WEIGHT;
-        if is_unclear || !fits(&value, &mut budget) {
+        if is_unclear || self.bindings.is_changed(name) || !value.fits(&mut budget) {
             self.forget(name);
         } else {
             self.values.insert(name.into(), value);
@@ -52,76 +57,22 @@ impl Names {
         module: Option<&FxHashMap<Name, Value>>,
         is_certain: bool,
     ) {
-        let Some(name) = owner(&statement.target) else {
+        let Some(name) = statement.target.as_name_expr() else {
             return;
         };
+        let name = name.id.as_str();
         let scope = Scope {
             body: Some(&self.values),
             module,
         };
         let added = evaluate(source, &statement.value, scope);
-        let old = self.values.get(name).filter(|_| {
-            is_certain && statement.target.is_name_expr() && statement.op == Operator::Add
-        });
+        let is_sum = is_certain && statement.op == Operator::Add;
+        let old = self.values.get(name).filter(|_| is_sum);
         match old.and_then(|old| sum(old.clone(), added)) {
             Some(value) => self.set(name, value, true),
             None => self.forget(name),
         }
     }
-
-    /// Forgets the values that a statement may change in place: `name.append(…)`,
-    /// `name[key] = …`, `del name[key]`.
-    pub(super) fn note_changes(&mut self, statement: &Stmt) {
-        let changed = match statement {
-            Stmt::Expr(statement) => statement
-                .value
-                .as_call_expr()
-                .and_then(|call| call.func.as_attribute_expr())
-                .into_iter()
-                .filter_map(|function| owner(&function.value))
-                .collect(),
-            Stmt::Assign(statement) => changed_names(&statement.targets),
-            Stmt::Delete(statement) => changed_names(&statement.targets),
-            _ => Vec::new(),
-        };
-        for name in changed {
-            if self.values.contains_key(name) {
-                self.forget(name);
-            }
-        }
-    }
-}
-
-/// Takes the characters and the items of a value from the budget; false when it is too small.
-fn fits(value: &Value, budget: &mut usize) -> bool {
-    let own = match value {
-        Value::Str(text) | Value::Computed(text) => text.len(),
-        _ => 1,
-    };
-    let Some(rest) = budget.checked_sub(own) else {
-        return false;
-    };
-    *budget = rest;
-    match value {
-        Value::List(items) | Value::Tuple(items) => items.iter().all(|item| fits(item, budget)),
-        Value::Dict(items) => items
-            .iter()
-            .all(|(key, value)| fits(key, budget) && fits(value, budget)),
-        _ => true,
-    }
-}
-
-fn changed_names(targets: &[Expr]) -> Vec<&str> {
-    let subscripts = targets.iter().filter(|target| target.is_subscript_expr());
-    subscripts.filter_map(owner).collect()
-}
-
-/// `name` of `name` and `name[key]`.
-fn owner(expression: &Expr) -> Option<&str> {
-    let name = expression
-        .as_subscript_expr()
-        .map_or(expression, |subscript| &subscript.value);
-    Some(name.as_name_expr()?.id.as_str())
 }
 
 /// The names that an assignment sets, with their values where they can be told apart.

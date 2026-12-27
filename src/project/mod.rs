@@ -103,8 +103,8 @@ impl Project {
     /// so it is much cheaper than a snapshot.
     ///
     /// Manifests count as they were when the project was opened or refreshed. The value may be
-    /// stored and compared with the one of another process that uses the same version of the
-    /// library.
+    /// stored and compared with the one of another process. Another version of the library gives
+    /// another value. Every call lists the files of all dependencies again.
     ///
     /// # Errors
     ///
@@ -260,17 +260,24 @@ impl Scan<'_> {
         // Python cannot import a package with a dot in its name.
         names.retain(|name| !name.contains('.'));
         names.sort();
+        let mut has_modules = false;
         for name in names {
-            self.module(root, name.into());
+            has_modules |= self.module(root, name.into());
+        }
+        if !has_modules {
+            self.problems.push(Problem::NoModules {
+                path: root.to_owned(),
+            });
         }
         Ok(())
     }
 
-    fn module(&mut self, root: &Path, name: Name) {
+    /// Reads one directory; `false` when it is not a module.
+    fn module(&mut self, root: &Path, name: Name) -> bool {
         let path = root.join(&*name);
         let manifest = path.join("__manifest__.py");
         let Some(stamp) = Stamp::of(&manifest) else {
-            return;
+            return false;
         };
         if let Some(used) = self.used_path(&name) {
             self.problems.push(Problem::DuplicateModule {
@@ -278,7 +285,7 @@ impl Scan<'_> {
                 used,
                 ignored: path,
             });
-            return;
+            return true;
         }
         match self.manifest(&manifest, stamp) {
             Ok(mut facts) => {
@@ -313,6 +320,7 @@ impl Scan<'_> {
                 );
             }
         }
+        true
     }
 
     fn manifest(&self, path: &Path, stamp: Stamp) -> Result<ManifestFacts, SyntaxProblem> {

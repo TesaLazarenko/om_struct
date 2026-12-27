@@ -284,6 +284,43 @@ def test_method(order: Model) -> None:
     assert helper.signature.parameters[0].kind is ParameterKind.POSITIONAL_ONLY
 
 
+def test_directory_without_modules(sources: Sources) -> None:
+    addons = sources.root / "clones"
+    addons.mkdir()
+    [problem] = Project(sources.root, [addons]).snapshot().problems
+    assert problem.kind == "NoModules"
+    assert Path(problem.path) == addons
+    assert (problem.module, problem.line) == (None, None)
+    assert "__manifest__.py" in str(problem)
+
+
+def test_constants_of_other_files(sources: Sources) -> None:
+    models = """
+from odoo import fields, models
+from .const import DRAFT, MODEL
+
+class Order(models.Model):
+    _name = "order"
+
+    partner_id = fields.Many2one(MODEL)
+    state = fields.Char(default=DRAFT, size=SIZE)
+"""
+    sources.module("order", ["base"], models)
+    sources.file("odoo/addons/order/const.py", "MODEL = 'res.partner'\nDRAFT = ['draft', _('A')]\n")
+    order = sources.project().snapshot().view("order").model("order")
+    assert order is not None
+    partner, state = order.field("partner_id"), order.field("state")
+    assert partner is not None
+    assert state is not None
+    assert partner.comodel == "res.partner"
+    default, size = state.argument("default"), state.argument("size")
+    assert isinstance(default, list)
+    assert default[0] == "draft"
+    assert isinstance(default[1], Computed)
+    assert default[1].text == "_('A')"
+    assert isinstance(size, Computed)
+
+
 def test_unknown(sources: Sources) -> None:
     models = """
 from odoo import models

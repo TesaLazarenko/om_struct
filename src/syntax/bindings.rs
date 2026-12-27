@@ -1,0 +1,170 @@
+//! Which names of a file have one value for as long as it runs. What its functions do is not looked
+//! at.
+
+use std::collections::BTreeSet;
+
+use ruff_python_ast::visitor::{Visitor, walk_except_handler, walk_expr, walk_pattern, walk_stmt};
+use ruff_python_ast::{Alias, ExceptHandler, Expr, Pattern, Stmt};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use super::evaluate::MAX_DEPTH;
+use crate::text::Name;
+
+/// Methods that change a list, a dictionary or a set in place.
+const CHANGING_METHODS: [&str; 15] = [
+    "__delitem__",
+    "__iadd__",
+    "__setitem__",
+    "add",
+    "append",
+    "clear",
+    "extend",
+    "insert",
+    "pop",
+    "popitem",
+    "remove",
+    "reverse",
+    "setdefault",
+    "sort",
+    "update",
+];
+
+#[derive(Default)]
+pub(super) struct Bindings<'s> {
+    /// How many times the module sets a name; inside another statement it counts twice.
+    counts: FxHashMap<&'s str, u32>,
+    /// Names that the bodies of classes set.
+    of_classes: Vec<&'s str>,
+    changed: FxHashSet<&'s str>,
+    /// How many `from … import *` there are.
+    pub(super) stars: u32,
+    /// Statements that are being visited: more than one inside a branch or a loop.
+    depth: u32,
+    classes: u32,
+    /// Expressions that are being visited.
+    nesting: u32,
+}
+
+impl<'s> Bindings<'s> {
+    pub(super) fn of(body: &'s [Stmt]) -> Self {
+        let mut found = Self::default();
+        found.visit_body(body);
+        found
+    }
+
+    /// Whether something changes the value of the name in place.
+    pub(super) fn is_changed(&self, name: &str) -> bool {
+        self.changed.contains(name)
+    }
+
+    /// Names of the module whose value depends on the place in the file, on a branch or on a
+    /// change in place. `from … import *` may set any name again.
+    pub(super) fn unclear(&self) -> BTreeSet<Name> {
+        let counts = self.counts.iter();
+        let repeated = counts.filter(|(_, count)| **count > 1);
+        let mut unclear: Vec<_> = repeated.map(|(name, _)| *name).collect();
+        let others = self.of_classes.iter().chain(&self.changed);
+        if self.stars > 0 {
+            unclear.extend(self.counts.keys());
+            unclear.extend(others);
+        } else {
+            unclear.extend(others.filter(|name| self.counts.contains_key(**name)));
+        }
+        unclear.into_iter().map(Name::from).collect()
+    }
+
+    fn bind(&mut self, name: &'s str) {
+        if self.classes > 0 {
+            self.of_classes.push(name);
+        } else {
+            *self.counts.entry(name).or_default() += if self.depth > 1 { 2 } else { 1 };
+        }
+    }
+
+    fn change(&mut self, value: &'s Expr) {
+        let mut current = value;
+        loop {
+            current = match current {
+                Expr::Subscript(subscript) => &subscript.value,
+                Expr::Attribute(attribute) => &attribute.value,
+                Expr::Name(name) => {
+                    self.changed.insert(name.id.as_str());
+                    return;
+                }
+                _ => return,
+            };
+        }
+    }
+}
+
+impl<'s> Visitor<'s> for Bindings<'s> {
+    fn visit_stmt(&mut self, statement: &'s Stmt) {
+        let classes = self.classes;
+        match statement {
+            Stmt::FunctionDef(function) => {
+                self.bind(function.name.as_str());
+                return;
+            }
+            Stmt::ClassDef(class) => {
+                self.bind(class.name.as_str());
+                self.classes += 1;
+            }
+            _ => {}
+        }
+        self.depth += 1;
+        walk_stmt(self, statement);
+        self.depth -= 1;
+        self.classes = classes;
+    }
+
+    fn visit_alias(&mut self, alias: &'s Alias) {
+        let written = alias.asname.as_ref().unwrap_or(&alias.name).as_str();
+        if written == "*" {
+            self.stars += 1;
+        } else {
+            self.bind(written.split('.').next().unwrap_or(written));
+        }
+    }
+
+    fn visit_except_handler(&mut self, handler: &'s ExceptHandler) {
+        let ExceptHandler::ExceptHandler(caught) = handler;
+        if let Some(name) = &caught.name {
+            self.bind(name.as_str());
+        }
+        walk_except_handler(self, handler);
+    }
+
+    fn visit_pattern(&mut self, pattern: &'s Pattern) {
+        let name = match pattern {
+            Pattern::MatchAs(pattern) => pattern.name.as_ref(),
+            Pattern::MatchStar(pattern) => pattern.name.as_ref(),
+            Pattern::MatchMapping(pattern) => pattern.rest(),
+            _ => None,
+        };
+        if let Some(name) = name {
+            self.bind(name.as_str());
+        }
+        walk_pattern(self, pattern);
+    }
+
+    fn visit_expr(&mut self, expression: &'s Expr) {
+        match expression {
+            Expr::Name(name) if !name.ctx.is_load() => self.bind(name.id.as_str()),
+            Expr::Subscript(subscript) if !subscript.ctx.is_load() => self.change(expression),
+            Expr::Attribute(attribute) if !attribute.ctx.is_load() => self.change(expression),
+            Expr::Call(call) => {
+                if let Expr::Attribute(function) = &*call.func
+                    && CHANGING_METHODS.contains(&function.attr.as_str())
+                {
+                    self.change(&function.value);
+                }
+            }
+            _ => {}
+        }
+        if self.nesting < MAX_DEPTH {
+            self.nesting += 1;
+            walk_expr(self, expression);
+            self.nesting -= 1;
+        }
+    }
+}

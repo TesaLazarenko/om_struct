@@ -226,3 +226,21 @@ fn a_version_that_is_only_the_series() {
         assert_eq!(reason(&sources, "order").is_none(), is_loaded);
     }
 }
+
+#[test]
+fn a_directory_without_modules_is_a_problem() {
+    let sources = Sources::new("18.0")
+        .file("clones/sale/sale_extra/__manifest__.py", "{}")
+        .file("clones/README.md", "");
+    let problems = |path: &str| {
+        let project = Project::open(sources.odoo(), [sources.path(path)]).unwrap();
+        project.snapshot().problems()
+    };
+    assert_eq!(problems("clones/sale"), []);
+    for path in ["clones", "clones/sale/sale_extra"] {
+        let expected = Problem::NoModules {
+            path: sources.path(path),
+        };
+        assert_eq!(problems(path), [expected]);
+    }
+}

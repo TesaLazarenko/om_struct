@@ -109,7 +109,7 @@ fn unreadable(error: &io::Error) -> FileFacts {
         mentioned: None,
     };
     FileFacts {
-        steps: Vec::new(),
         breakage: Some(breakage),
+        ..FileFacts::default()
     }
 }

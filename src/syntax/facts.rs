@@ -11,6 +11,10 @@ use crate::value::{Argument, Value};
 #[derive(Debug, Default)]
 pub(crate) struct FileFacts {
     pub(crate) steps: Vec<Step>,
+    /// Names of the module that do not have one value for as long as the file runs.
+    pub(crate) unclear: Arc<BTreeSet<Name>>,
+    /// Whether several `import *` may give the same name.
+    pub(crate) has_many_stars: bool,
     pub(crate) breakage: Option<Breakage>,
 }
 
@@ -57,6 +61,13 @@ pub(crate) enum Statement {
     Class(ClassFacts),
     /// `name = other.name`.
     Alias { name: Name, target: Name },
+    /// `name = 'value'`.
+    Constant {
+        name: Name,
+        value: Arc<Value>,
+        /// Names in the value that other files may give.
+        outer: Vec<Name>,
+    },
     /// Any other assignment or a function: the name does not stand for a class.
     Rebind(Name),
     /// `owner.name = …` for an owner from another file, with the value when it is a dotted name.
@@ -106,6 +117,8 @@ pub(crate) enum WrittenContent {
 pub(crate) struct CallFacts {
     pub(crate) callee: Name,
     pub(crate) arguments: Vec<Argument>,
+    /// Names in the arguments that other files may give.
+    pub(crate) outer: Vec<Name>,
     pub(crate) has_unpack: bool,
 }
 

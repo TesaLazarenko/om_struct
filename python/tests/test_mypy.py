@@ -183,6 +183,24 @@ class Order(models.Model):
     assert checker.run() == []
 
 
+def test_mixin(checker: Checker, sources: Sources) -> None:
+    models = """
+from odoo import fields, models
+
+
+class Mixin(models.AbstractModel):
+    _name = "sale.mixin"
+
+    partner_id = fields.Many2one("res.partner")
+
+    def check(self) -> None:
+        self.mapped("total")
+        self.mapped("partner_id.nope")
+"""
+    sources.module("extra", ["sale"], models)
+    assert checker.run() == ["12: error: res.partner has no field nope  [misc]"]
+
+
 def test_delegated_fields(checker: Checker, sources: Sources) -> None:
     models = """
 from odoo import fields, models

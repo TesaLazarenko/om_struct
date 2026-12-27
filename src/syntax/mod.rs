@@ -1,5 +1,6 @@
 //! The only place that knows the parser: turns a text into facts.
 
+mod bindings;
 mod class;
 mod evaluate;
 mod facts;
@@ -8,11 +9,13 @@ mod module;
 mod names;
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use ruff_python_ast::{ModModule, PySourceType, PythonVersion};
 use ruff_python_parser::{ParseOptions, Parsed, parse_unchecked};
 use ruff_text_size::Ranged;
 
+use self::bindings::Bindings;
 use self::evaluate::Source;
 pub use self::facts::AutoInstall;
 pub(crate) use self::facts::{
@@ -27,8 +30,11 @@ use crate::text::Name;
 pub(crate) fn parse_file(text: &str) -> FileFacts {
     let module = parsed(text);
     let source = Source::new(text);
+    let bindings = Bindings::of(module.suite());
     FileFacts {
-        steps: module::steps(&source, module.suite()),
+        steps: module::steps(&source, module.suite(), &bindings),
+        unclear: Arc::new(bindings.unclear()),
+        has_many_stars: bindings.stars > 1,
         breakage: first_error(&module, &source).map(|problem| Breakage {
             line: problem.line,
             message: problem.message,

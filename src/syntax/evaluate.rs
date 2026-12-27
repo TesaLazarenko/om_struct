@@ -9,7 +9,7 @@ use crate::text::{LineIndex, Name, Place, Span};
 use crate::value::{Argument, Value};
 
 /// Deeper expressions are left as text, so that no source can exhaust the stack.
-const MAX_DEPTH: u32 = 100;
+pub(super) const MAX_DEPTH: u32 = 100;
 
 /// The text of a file with its line index.
 pub(super) struct Source<'t> {
@@ -121,8 +121,12 @@ pub(super) fn call_facts(
             has_unpack = true;
         }
     }
+    let names = arguments
+        .iter()
+        .flat_map(|argument| argument.value.computed_names());
     Some(CallFacts {
         callee,
+        outer: names.collect(),
         arguments,
         has_unpack,
     })

@@ -1,10 +1,15 @@
 //! Values written in the source: arguments of fields, defaults of parameters.
 
 use std::fmt;
+use std::sync::Arc;
 
 use crate::text::Name;
 
-/// A value as it is written in the source. Only literals are evaluated.
+/// Longer values are left as text: a value made of its own copies grows without limit.
+pub(crate) const MAX_WEIGHT: usize = 200_000;
+
+/// A value as it is written in the source. Only literals and the names that stand for them are
+/// evaluated.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     /// `None`.
@@ -47,6 +52,66 @@ impl Value {
                 .iter()
                 .all(|(key, value)| key.is_literal() && value.is_literal()),
             _ => true,
+        }
+    }
+
+    /// Takes the characters and the items of the value from the budget; false when it is too small.
+    pub(crate) fn fits(&self, budget: &mut usize) -> bool {
+        let own = match self {
+            Self::Str(text) | Self::Computed(text) => text.len(),
+            _ => 1,
+        };
+        let Some(rest) = budget.checked_sub(own) else {
+            return false;
+        };
+        *budget = rest;
+        match self {
+            Self::List(items) | Self::Tuple(items) => items.iter().all(|item| item.fits(budget)),
+            Self::Dict(items) => items
+                .iter()
+                .all(|(key, value)| key.fits(budget) && value.fits(budget)),
+            _ => true,
+        }
+    }
+
+    /// The computed parts that are dotted names.
+    pub(crate) fn computed_names(&self) -> Vec<Name> {
+        let is_name =
+            |character: char| character.is_alphanumeric() || matches!(character, '_' | '.');
+        match self {
+            Self::Computed(text) if text.chars().all(is_name) => vec![text.clone()],
+            Self::List(items) | Self::Tuple(items) => {
+                items.iter().flat_map(Self::computed_names).collect()
+            }
+            Self::Dict(items) => {
+                let parts = items.iter().flat_map(|(key, value)| [key, value]);
+                parts.flat_map(Self::computed_names).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Replaces computed parts by their values, as long as the budget allows.
+    pub(crate) fn fill(&mut self, known: &[(Name, Arc<Self>)], budget: &mut usize) {
+        match self {
+            Self::Computed(text) => {
+                let found = known.iter().find(|(name, _)| name == text);
+                if let Some((_, value)) = found.filter(|(_, value)| value.fits(budget)) {
+                    *self = (**value).clone();
+                }
+            }
+            Self::List(items) | Self::Tuple(items) => {
+                for item in items {
+                    item.fill(known, budget);
+                }
+            }
+            Self::Dict(items) => {
+                for (key, value) in items {
+                    key.fill(known, budget);
+                    value.fill(known, budget);
+                }
+            }
+            _ => {}
         }
     }
 

@@ -7,6 +7,7 @@ use ruff_python_ast::{self as ast, Expr, Stmt, StmtClassDef, StmtFunctionDef, St
 use ruff_text_size::{Ranged, TextRange};
 use rustc_hash::FxHashMap;
 
+use super::bindings::Bindings;
 use super::evaluate::{Scope, Source, call_facts, dotted_name, evaluate};
 use super::facts::{ClassFacts, WrittenContent, WrittenMember};
 use super::names::{Names, assigned, branches, items};
@@ -36,12 +37,13 @@ pub(super) fn class_facts(
     source: &Source<'_>,
     class: &StmtClassDef,
     module_names: &FxHashMap<Name, Value>,
+    bindings: &Bindings<'_>,
 ) -> ClassFacts {
     let mut body = ClassBody {
         source,
         class_name: class.name.as_str(),
         module_names,
-        names: Names::default(),
+        names: Names::new(bindings),
         is_certain: true,
         members: Vec::new(),
         has_runtime_members: !class.decorator_list.is_empty(),
@@ -86,7 +88,7 @@ struct ClassBody<'s, 't> {
     source: &'s Source<'t>,
     class_name: &'s str,
     module_names: &'s FxHashMap<Name, Value>,
-    names: Names,
+    names: Names<'s>,
     /// False in a branch that may not run.
     is_certain: bool,
     members: Vec<WrittenMember>,
@@ -96,7 +98,6 @@ struct ClassBody<'s, 't> {
 impl ClassBody<'_, '_> {
     fn collect(&mut self, body: &[Stmt]) {
         for statement in body {
-            self.names.note_changes(statement);
             match statement {
                 Stmt::FunctionDef(function) => self.method(function),
                 Stmt::Assign(assignment) => {

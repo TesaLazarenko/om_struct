@@ -48,9 +48,43 @@ def code(model: Model, name: str) -> str:
     return "\n\n".join(f"# {extent}\n{extent.text()}" for extent in extents if extent)
 ```
 
-The text keeps its indentation, so it can be found in the file again. `textwrap.dedent` mostly removes it, but not when a
-string in the code has lines without indentation. `text()` reads the file when it is called. If the file is not the one that the snapshot was made from, it raises
-`ChangedFileError`: take a new snapshot.
+The text keeps its indentation, so it can be found in the file again. `textwrap.dedent` mostly removes it, but not when
+a string in the code has lines without indentation. `text()` reads the file when it is called. If the file is not the
+one that the snapshot was made from, it raises `ChangedFileError`: take a new snapshot.
+
+## Before you report a mistake
+
+**Look at `snapshot.problems` first.** Broken files, manifests that cannot be read and directories without modules are
+listed there and are not errors. A wrong path in the list of addons is one of them.
+
+**Ask all modules who has the name.** A view sees only `depends`. `view_all()` sees everything, so it knows which module
+is missing there:
+
+```python
+from om_struct import View
+
+
+def missing_depends(view: View, name: str) -> list[str]:
+    """Modules that declare a model which the view does not have or only extends."""
+    model = view.model(name)
+    if model is not None and model.declared_by:
+        return []
+    everywhere = view.snapshot.view_all().model(name)
+    return [module.name for module in everywhere.declared_by] if everywhere is not None else []
+```
+
+A model that visible modules only extend is found as well, but its `declared_by` is empty.
+
+**Do not trust `ABSENT` in a mixin.** An abstract model may use fields that only the models inheriting it have. The
+library answers for the model that you ask, so skip those with `ModelKind.ABSTRACT` or ask their heirs. The same goes
+for files under `tests/`: Odoo does not load the models that they declare, and the library does not either.
+
+**A value may be `Computed`.** `field.argument("selection")` is a list when the source tells it, also through a constant
+from another file when that file sets it once. What needs running code is a `Computed` with the text of the expression,
+and it may stand inside a list too: `[("draft", Computed)]`.
+
+**A step of a method may have no `content`.** `method.definitions` has everything that stands under the name. An
+assignment such as `_compute_name = other_function` is neither a field nor a method, so its `content` is `None`.
 
 ## What it does not do
 
@@ -65,8 +99,8 @@ string in the code has lines without indentation. `text()` reads the file when i
 
 `project.fingerprint(module)` looks only at names, sizes and times of files. If it did not change since the last run,
 nothing has to be read. If it did, compare `view.fingerprint()`: it changes only when the structure does, not with
-comments or bodies of methods. In a long process call `project.refresh()` and take a new snapshot; unchanged files are
-not parsed again.
+comments or bodies of methods. Both change with the version of the package, because its answers may. In a long process
+call `project.refresh()` and take a new snapshot; unchanged files are not parsed again.
 
 Neither notices a file that changed without a new size or time, and `project.fingerprint` does not look at modules that
 are imported but missing in `depends`. A process that forks should do so before it starts threads that use a project.

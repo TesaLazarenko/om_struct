@@ -1,21 +1,26 @@
 //! Statements of a module.
 
+use std::sync::Arc;
+
 use ruff_python_ast::{
     Expr, ExprAttribute, ExprCall, Stmt, StmtAssign, StmtImport, StmtImportFrom, StmtTry,
 };
 use ruff_text_size::Ranged;
 use rustc_hash::FxHashMap;
 
+use super::bindings::Bindings;
 use super::class::{class_facts, content_of};
 use super::evaluate::{Scope, Source, dotted_name, evaluate};
 use super::facts::{ClassFacts, Condition, Statement, Step, WrittenContent, WrittenMember};
 use super::names::{Names, assigned, branches};
 use crate::text::{Name, Place};
+use crate::value::Value;
 
-pub(super) fn steps(source: &Source<'_>, body: &[Stmt]) -> Vec<Step> {
+pub(super) fn steps(source: &Source<'_>, body: &[Stmt], bindings: &Bindings<'_>) -> Vec<Step> {
     let mut module = ModuleBody {
         source,
-        names: Names::default(),
+        bindings,
+        names: Names::new(bindings),
         contents: FxHashMap::default(),
         classes: FxHashMap::default(),
         conditions: Vec::new(),
@@ -28,7 +33,8 @@ pub(super) fn steps(source: &Source<'_>, body: &[Stmt]) -> Vec<Step> {
 
 struct ModuleBody<'s, 't> {
     source: &'s Source<'t>,
-    names: Names,
+    bindings: &'s Bindings<'s>,
+    names: Names<'s>,
     /// What an assigned name would be as a member: `setattr(Model, 'x', name)`.
     contents: FxHashMap<Name, WrittenContent>,
     /// Positions of classes in `steps`.
@@ -41,12 +47,11 @@ struct ModuleBody<'s, 't> {
 impl ModuleBody<'_, '_> {
     fn collect(&mut self, body: &[Stmt]) {
         for statement in body {
-            self.names.note_changes(statement);
             match statement {
                 Stmt::Import(import) => self.import(import),
                 Stmt::ImportFrom(import) => self.import_from(import),
                 Stmt::ClassDef(class) => {
-                    let facts = class_facts(self.source, class, self.names.values());
+                    let facts = class_facts(self.source, class, self.names.values(), self.bindings);
                     self.names.forget(&facts.name);
                     self.classes.insert(facts.name.clone(), self.steps.len());
                     self.push(Statement::Class(facts));
@@ -214,8 +219,21 @@ impl ModuleBody<'_, '_> {
                     name: name.into(),
                     target,
                 },
-                None => Statement::Rebind(name.into()),
+                None => self.constant(name),
             });
+        }
+    }
+
+    /// What other files get when they import the name.
+    fn constant(&self, name: &str) -> Statement {
+        let name = Name::from(name);
+        match self.names.values().get(&name) {
+            None | Some(Value::Computed(_)) => Statement::Rebind(name),
+            Some(value) => Statement::Constant {
+                outer: value.computed_names(),
+                value: Arc::new(value.clone()),
+                name,
+            },
         }
     }
 

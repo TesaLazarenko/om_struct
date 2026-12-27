@@ -92,8 +92,9 @@ impl<'v> FieldRef<'v> {
         known.collect()
     }
 
-    /// The model that a relational field leads to: `comodel_name` after merging. `None` for other
-    /// fields and where nobody passes it, see [`Self::has_unpack`].
+    /// The model that a relational field leads to: `comodel_name` after merging. `None` where
+    /// nobody passes it, see [`Self::has_unpack`]. A few fields of other kinds pass a name that
+    /// Odoo ignores.
     #[must_use]
     pub fn comodel(&self) -> Option<Value> {
         self.argument("comodel_name")
