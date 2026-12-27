@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "odoo_module_structure"
+name = "om_struct"
 version = "0.1.0"

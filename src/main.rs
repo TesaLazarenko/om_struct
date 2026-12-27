@@ -1,3 +1,3 @@
-//! Command-line entry point of `odoo_module_structure`.
+//! Command-line entry point of `om_struct`.
 
 fn main() {}
