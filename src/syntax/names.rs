@@ -148,7 +148,8 @@ pub(super) fn assigned<'e>(
     found.collect()
 }
 
-fn items(expression: &Expr) -> Option<&[Expr]> {
+/// The parts of a tuple or a list.
+pub(super) fn items(expression: &Expr) -> Option<&[Expr]> {
     match expression {
         Expr::Tuple(ExprTuple { elts, .. }) | Expr::List(ExprList { elts, .. }) => Some(elts),
         _ => None,

@@ -277,6 +277,7 @@ def test_method(order: Model) -> None:
     (depends,) = second.decorators
     assert depends.name == "api.depends"
     assert [item.value for item in depends.arguments] == ["kind", "partner_id"]
+    assert not depends.has_unpack
     helper = order.method("helper")
     assert helper is not None
     assert helper.binding is Binding.STATIC

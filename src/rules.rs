@@ -96,7 +96,9 @@ impl Version {
             .and_then(|rest| rest.strip_prefix('.'));
         let numbers = own.unwrap_or(version).split('.');
         let count = numbers.clone().count();
-        let is_numeric = numbers.into_iter().all(|part| part.parse::<u32>().is_ok());
+        let is_number =
+            |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+        let is_numeric = numbers.clone().all(is_number);
         let is_short = matches!(count, 2 | 3);
         if self.has_new_orm() {
             is_numeric && (is_short || (own.is_some() && count == 1))
@@ -403,10 +405,12 @@ mod tests {
         for version in [Version::V17, Version::V18, Version::V19, Version::V20] {
             assert!(version.accepts_module_version("1.0"));
             assert!(version.accepts_module_version("1.0.3"));
+            assert!(version.accepts_module_version("1.0.202401151230"));
             assert!(version.accepts_module_version(&format!("{version}.1.0.0")));
             assert!(!version.accepts_module_version("16.0.1.0.0"));
             assert!(!version.accepts_module_version("1.0.0.0"));
             assert!(!version.accepts_module_version("one.two"));
+            assert!(!version.accepts_module_version("1."));
             assert!(!version.accepts_module_version("1"));
         }
     }

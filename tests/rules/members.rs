@@ -196,6 +196,63 @@ class _Order(models.Model):
 }
 
 #[test]
+fn names_in_slots_are_attributes() {
+    let view = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "
+class Order(models.Model):
+    _name = 'order'
+    __slots__ = ('cache', '__path')
+
+class Extension(models.Model):
+    _inherit = 'order'
+    __slots__ = 'single'
+",
+        )
+        .view("order");
+    let order = model(&view, "order");
+    for name in ["cache", "_Order__path", "single"] {
+        let member = order.member(name).found().unwrap();
+        assert!(matches!(member, MemberRef::Attribute(_)), "{name}");
+    }
+    assert_eq!(answer(order.member("__path")), "absent");
+}
+
+#[test]
+fn unpacked_arguments_of_a_decorator() {
+    let view = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "
+class Order(models.Model):
+    _name = 'order'
+
+    @api.depends(*DAYS, 'size')
+    def _compute_day(self):
+        pass
+
+    @api.depends('size')
+    def _compute_size(self):
+        pass
+",
+        )
+        .view("order");
+    let has_unpack = |name| {
+        let method = model(&view, "order").method(name).found().unwrap();
+        let definition = method.definitions().next().unwrap();
+        let MemberContent::Method(facts) = definition.content() else {
+            panic!("{name} is not a method");
+        };
+        facts.decorators()[0].has_unpack
+    };
+    assert!(has_unpack("_compute_day"));
+    assert!(!has_unpack("_compute_size"));
+}
+
+#[test]
 fn a_column_counts_bytes() {
     let sources = Sources::new("18.0").module(
         "order",

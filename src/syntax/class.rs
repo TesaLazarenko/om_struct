@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 
 use super::evaluate::{Scope, Source, call_facts, dotted_name, evaluate};
 use super::facts::{ClassFacts, WrittenContent, WrittenMember};
-use super::names::{Names, assigned, branches};
+use super::names::{Names, assigned, branches, items};
 use crate::member::{Binding, Decorator, MethodFacts, Parameter, ParameterKind, Signature};
 use crate::text::{Name, Place};
 use crate::value::Value;
@@ -190,6 +190,18 @@ impl ClassBody<'_, '_> {
             let content = content_of(self.source, value, &known, self.scope());
             self.names.set(name, known, self.is_certain);
             self.push(name, place, content);
+            if name == "__slots__" {
+                self.slots(value, statement);
+            }
+        }
+    }
+
+    /// Adds the attributes of records that `__slots__` names.
+    fn slots(&mut self, value: &Expr, statement: TextRange) {
+        let names = items(value).unwrap_or(std::slice::from_ref(value));
+        for name in names.iter().filter_map(Expr::as_string_literal_expr) {
+            let place = self.source.place(name.range(), statement);
+            self.push(name.value.to_str(), place, WrittenContent::Attribute);
         }
     }
 
@@ -220,9 +232,12 @@ impl ClassBody<'_, '_> {
         search.visit_body(&class.body);
         self.has_runtime_members |= search.has_computed_names;
         for (name, place) in search.names {
-            let is_new = |other: &WrittenMember| *other.name != *name;
-            if self.members.iter().all(is_new) {
-                self.push(&name, place, WrittenContent::Computed);
+            if self.members.iter().all(|member| member.name != name) {
+                self.members.push(WrittenMember {
+                    name,
+                    place,
+                    content: WrittenContent::Computed,
+                });
             }
         }
     }
@@ -282,10 +297,12 @@ fn decorator_facts(source: &Source<'_>, expression: &Expr) -> Decorator {
         Some(call) => Decorator {
             name: call.callee,
             arguments: call.arguments,
+            has_unpack: call.has_unpack,
         },
         None => Decorator {
             name: source.expression(expression),
             arguments: Vec::new(),
+            has_unpack: false,
         },
     }
 }
@@ -383,7 +400,7 @@ impl<'a> Visitor<'a> for OwnAssignments<'_, '_> {
                 .filter_map(Expr::as_attribute_expr)
             {
                 if self.is_own_class(&target.value) {
-                    let name = target.attr.as_str().into();
+                    let name = mangled(self.class_name, target.attr.as_str());
                     let place = self.source.place(target.attr.range(), assignment.range());
                     self.names.push((name, place));
                 }

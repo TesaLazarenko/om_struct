@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 pub(crate) use self::cache::{FileCache, Stamp};
 pub use self::class::ModelName;
-pub(crate) use self::class::{Class, ClassHandle};
+pub(crate) use self::class::{Class, ClassHandle, Member};
 pub use self::extent::Extent;
 pub(crate) use self::loader::BrokenFile;
 use self::loader::{Loaded, Loader};
@@ -23,7 +23,7 @@ use self::prefetch::prefetch;
 pub use self::refs::{Definition, DefinitionRef, MemberDefinitionRef, ModuleRef};
 use crate::error::Error;
 use crate::problem::Problem;
-use crate::project::{Layout, real_path};
+use crate::project::{Layout, absolute, real_path};
 use crate::rules::Version;
 use crate::syntax::FileFacts;
 use crate::view::View;
@@ -119,7 +119,7 @@ impl Snapshot {
     /// symbolic links.
     #[must_use]
     pub fn module_of(&self, path: impl AsRef<Path>) -> Option<ModuleRef<'_>> {
-        let path = real_path(path.as_ref());
+        let path = real_path(&absolute(path.as_ref()));
         let modules = self.data.layout.modules.values();
         let owners = modules.filter(|module| path.starts_with(&module.real_path));
         let nearest = owners.max_by_key(|module| module.real_path.components().count())?;

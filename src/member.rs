@@ -122,6 +122,8 @@ pub struct Decorator {
     pub name: Name,
     /// The arguments; empty when the decorator is not called.
     pub arguments: Vec<Argument>,
+    /// Whether the call has `*args` or `**kwargs`, so `arguments` may be incomplete.
+    pub has_unpack: bool,
 }
 
 /// A `def` in a class body. Cloning is cheap.

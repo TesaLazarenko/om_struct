@@ -287,6 +287,29 @@ class Order(models.Model):
 }
 
 #[test]
+fn private_names_that_methods_set_on_their_class() {
+    let view = order_view(
+        "
+class Order(models.Model):
+    _name = 'order'
+
+    def __check(self):
+        pass
+
+    @classmethod
+    def _fill(cls):
+        cls.__check = cls.__cache = None
+        setattr(cls, '__raw', 1)
+",
+    );
+    let order = model(&view, "order");
+    assert_eq!(answer(order.method("_Order__check")), "found");
+    assert_eq!(answer(order.member("_Order__cache")), "found");
+    assert_eq!(answer(order.member("__raw")), "found");
+    assert_eq!(answer(order.member("_Order__raw")), "absent");
+}
+
+#[test]
 fn a_class_changed_from_another_file() {
     let sources = Sources::new("18.0")
         .module(

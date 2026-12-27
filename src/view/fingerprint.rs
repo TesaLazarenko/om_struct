@@ -5,9 +5,9 @@ use rustc_hash::FxHashSet;
 use super::{Model, View};
 use crate::fingerprint::Digest;
 use crate::gap::Gap;
-use crate::member::{Decorator, FieldFacts, MemberContent, MethodFacts};
+use crate::member::{FieldFacts, MemberContent, MethodFacts};
 use crate::rules::FLAGS;
-use crate::snapshot::{Class, ClassHandle};
+use crate::snapshot::{Class, ClassHandle, Member};
 use crate::value::Argument;
 
 impl View {
@@ -32,17 +32,23 @@ impl View {
             digest.add(names);
         }
         let registry = &self.data.registry;
-        let mut seen: FxHashSet<&ClassHandle> = FxHashSet::default();
+        let mut classes: FxHashSet<&ClassHandle> = FxHashSet::default();
+        let mut field_classes = classes.clone();
         for model in registry
             .positions
             .values()
             .filter_map(|at| registry.models.get(*at))
         {
             add_model(&mut digest, model);
-            for class in &model.linearization {
-                if seen.insert(class) {
-                    add_class(&mut digest, class);
-                }
+            for class in model
+                .linearization
+                .iter()
+                .filter(|class| classes.insert(class))
+            {
+                add_class(&mut digest, class);
+                let used = class.members.iter().filter_map(class_of_field);
+                used.filter(|class| field_classes.insert(class))
+                    .for_each(|class| add_field_class(&mut digest, class));
             }
         }
         digest.finish()
@@ -82,12 +88,28 @@ fn add_class(digest: &mut Digest, class: &Class) {
     }
 }
 
+fn class_of_field(member: &Member) -> Option<&ClassHandle> {
+    match &member.content {
+        MemberContent::Field(field) => Some(&field.class),
+        _ => None,
+    }
+}
+
+/// What the parameters of fields take from their class: its bases, the names in them and the
+/// values of flags.
+fn add_field_class(digest: &mut Digest, class: &ClassHandle) {
+    for class in std::iter::once(class).chain(&class.ancestry) {
+        let names: Vec<_> = class.members.iter().map(|member| &member.name).collect();
+        digest.add((&class.qualified_name, names));
+    }
+    for flag in FLAGS {
+        digest.add(class.attribute(flag).map(ToString::to_string));
+    }
+}
+
 fn add_field(digest: &mut Digest, field: &FieldFacts) {
     digest.add(("field", &field.class.qualified_name, &field.kind));
     digest.add(field.has_unpack);
-    for flag in FLAGS {
-        digest.add(field.class.attribute(flag).map(ToString::to_string));
-    }
     add_arguments(digest, &field.arguments);
 }
 
@@ -97,9 +119,9 @@ fn add_method(digest: &mut Digest, method: &MethodFacts) {
     for parameter in method.signature().parameters() {
         digest.add(&parameter.annotation);
     }
-    for Decorator { name, arguments } in method.decorators() {
-        digest.add(name);
-        add_arguments(digest, arguments);
+    for decorator in method.decorators() {
+        digest.add((&decorator.name, decorator.has_unpack));
+        add_arguments(digest, &decorator.arguments);
     }
 }
 

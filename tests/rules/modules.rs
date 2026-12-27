@@ -1,6 +1,7 @@
 //! Which modules exist and in what order they are loaded.
 
 use std::os::unix::fs::symlink;
+use std::path::PathBuf;
 
 use om_struct::{AutoInstall, Error, Problem, Project, Unavailability};
 
@@ -200,6 +201,21 @@ fn the_module_of_a_file() {
         Some("sale_stock")
     );
     assert_eq!(owner("addons"), None);
+}
+
+#[test]
+fn the_module_of_a_removed_file() {
+    let sources = Sources::new("18.0").module("sale", &["base"], "");
+    symlink(sources.path("addons/sale"), sources.path("link")).unwrap();
+    let current = std::env::current_dir().unwrap();
+    let up: PathBuf = current.components().skip(1).map(|_| "..").collect();
+    let absolute = sources.path("addons/sale/old/removed.py");
+    let relative = up.join(absolute.strip_prefix("/").unwrap());
+    let snapshot = sources.snapshot();
+    for path in [absolute, relative, sources.path("link/removed.py")] {
+        let module = snapshot.module_of(&path).map(|module| module.name());
+        assert_eq!(module, Some("sale"), "{}", path.display());
+    }
 }
 
 #[test]

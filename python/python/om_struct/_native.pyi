@@ -580,6 +580,10 @@ class Decorator:
     def arguments(self) -> list[Argument]:
         """The arguments; empty when the decorator is not called."""
 
+    @property
+    def has_unpack(self) -> bool:
+        """Whether the call has `*args` or `**kwargs`, so `arguments` may be incomplete."""
+
 @final
 class Argument:
     """One argument of a call."""

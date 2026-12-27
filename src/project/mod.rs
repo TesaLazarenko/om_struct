@@ -226,12 +226,15 @@ fn roots(odoo: &Path, addons: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// The path from the root, so that a change of the current directory does not matter.
-fn absolute(path: &Path) -> PathBuf {
+pub(crate) fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
 }
 
 pub(crate) fn real_path(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+    fs::canonicalize(path).unwrap_or_else(|_| match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => real_path(parent).join(name),
+        _ => path.to_owned(),
+    })
 }
 
 #[derive(Debug)]

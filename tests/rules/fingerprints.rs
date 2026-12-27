@@ -51,6 +51,11 @@ fn structure_notices_every_visible_change() {
         ("force=False", "force: bool = False"),
         ("(self, force=False)", "(self, *, force=False)"),
         ("    def confirm", "    @api.model\n    def confirm"),
+        ("    def confirm", "    @api.depends()\n    def confirm"),
+        (
+            "    def confirm",
+            "    @api.depends(*DAYS)\n    def confirm",
+        ),
         ("'order'\n", "'order'\n    _inherit = 'res.partner'\n"),
         ("models.Model", "models.AbstractModel"),
         ("models.Model", "models.Model, Unknown"),
@@ -76,6 +81,25 @@ class Order(models.Model):
 ";
     let changed = text.replace("readonly = True", "readonly = False");
     assert_ne!(structure(text), structure(&changed));
+}
+
+#[test]
+fn structure_notices_what_a_class_of_fields_accepts() {
+    let text = "
+class Amount(fields.Field):
+    type = 'integer'
+
+class Price(fields.Integer):
+    pass
+
+class Order(models.Model):
+    _name = 'order'
+    price = Price(tracking=True)
+";
+    let base = text.replace("Price(fields.Integer)", "Price(Amount)");
+    let attribute = text.replace("    pass", "    tracking = None");
+    assert_ne!(structure(text), structure(&base));
+    assert_ne!(structure(text), structure(&attribute));
 }
 
 #[test]

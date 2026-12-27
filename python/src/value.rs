@@ -270,6 +270,12 @@ impl Decorator {
         arguments(&self.0.arguments)
     }
 
+    /// Whether the call has `*args` or `**kwargs`.
+    #[getter]
+    fn has_unpack(&self) -> bool {
+        self.0.has_unpack
+    }
+
     fn __repr__(&self) -> String {
         format!("<Decorator {}>", self.0.name)
     }
