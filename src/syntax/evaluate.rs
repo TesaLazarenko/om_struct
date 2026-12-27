@@ -1,0 +1,213 @@
+//! Expressions to values and texts.
+
+use std::collections::HashMap;
+
+use ruff_python_ast::{Expr, ExprCall, ExprDict, Number, Operator, UnaryOp};
+use ruff_text_size::{Ranged, TextRange};
+
+use super::facts::CallFacts;
+use crate::text::{LineIndex, Name, Place, Span};
+use crate::value::{Argument, Value};
+
+/// Deeper expressions are left as text, so that no source can exhaust the stack.
+const MAX_DEPTH: u32 = 100;
+
+/// The text of a file with its line index.
+pub(super) struct Source<'t> {
+    text: &'t str,
+    lines: LineIndex,
+}
+
+impl<'t> Source<'t> {
+    pub(super) fn new(text: &'t str) -> Self {
+        Self {
+            text,
+            lines: LineIndex::new(text),
+        }
+    }
+
+    pub(super) fn place(&self, range: TextRange) -> Place {
+        self.lines.place(Span {
+            start: range.start().to_u32(),
+            end: range.end().to_u32(),
+        })
+    }
+
+    pub(super) fn slice(&self, range: TextRange) -> &'t str {
+        self.text
+            .get(range.start().to_usize()..range.end().to_usize())
+            .unwrap_or_default()
+    }
+
+    /// The source of an expression on one line.
+    pub(super) fn expression(&self, expression: &Expr) -> Name {
+        let text = self.slice(expression.range());
+        if text.contains('\n') {
+            text.split_whitespace().collect::<Vec<_>>().join(" ").into()
+        } else {
+            text.into()
+        }
+    }
+}
+
+/// Names with known values: those of a class body, then those of its module.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Scope<'s> {
+    pub(super) body: Option<&'s HashMap<Name, Value>>,
+    pub(super) module: Option<&'s HashMap<Name, Value>>,
+}
+
+impl<'s> Scope<'s> {
+    fn value(self, name: &str) -> Option<&'s Value> {
+        let own = self.body.and_then(|names| names.get(name));
+        own.or_else(|| self.module.and_then(|names| names.get(name)))
+            .filter(|value| !matches!(value, Value::Computed(_)))
+    }
+}
+
+/// `a.b.c` as a string, if the expression is a dotted name.
+pub(super) fn dotted_name(expression: &Expr) -> Option<Name> {
+    let mut parts = Vec::new();
+    let mut current = expression;
+    while let Expr::Attribute(attribute) = current {
+        parts.push(attribute.attr.as_str());
+        current = &attribute.value;
+    }
+    let Expr::Name(name) = current else {
+        return None;
+    };
+    parts.push(name.id.as_str());
+    parts.reverse();
+    Some(parts.join(".").into())
+}
+
+pub(super) fn evaluate(source: &Source<'_>, expression: &Expr, scope: Scope<'_>) -> Value {
+    Evaluator { source, scope }.value(expression, 0)
+}
+
+/// The facts of a call of a dotted name; `None` for calls of anything else.
+pub(super) fn call_facts(
+    source: &Source<'_>,
+    call: &ExprCall,
+    scope: Scope<'_>,
+) -> Option<CallFacts> {
+    let callee = dotted_name(&call.func)?;
+    let positional = call.arguments.args.iter();
+    let keywords = call.arguments.keywords.iter();
+    let has_unpack = positional.clone().any(Expr::is_starred_expr)
+        || keywords.clone().any(|keyword| keyword.arg.is_none());
+    let positional = positional
+        .take_while(|argument| !argument.is_starred_expr())
+        .map(|argument| Argument {
+            name: None,
+            value: evaluate(source, argument, scope),
+        });
+    let keywords = keywords.filter_map(|keyword| {
+        let name = keyword.arg.as_ref()?.as_str().into();
+        Some(Argument {
+            name: Some(name),
+            value: evaluate(source, &keyword.value, scope),
+        })
+    });
+    Some(CallFacts {
+        callee,
+        arguments: positional.chain(keywords).collect(),
+        has_unpack,
+    })
+}
+
+struct Evaluator<'s, 't> {
+    source: &'s Source<'t>,
+    scope: Scope<'s>,
+}
+
+impl Evaluator<'_, '_> {
+    fn value(&self, expression: &Expr, depth: u32) -> Value {
+        if depth > MAX_DEPTH {
+            return self.computed(expression);
+        }
+        match expression {
+            Expr::NoneLiteral(_) => Value::None,
+            Expr::BooleanLiteral(literal) => Value::Bool(literal.value),
+            Expr::StringLiteral(literal) => Value::Str(literal.value.to_str().into()),
+            Expr::NumberLiteral(literal) => self.number(&literal.value, expression),
+            Expr::Name(name) => match self.scope.value(name.id.as_str()) {
+                Some(value) => value.clone(),
+                None => self.computed(expression),
+            },
+            Expr::List(list) => self
+                .items(&list.elts, depth)
+                .map_or_else(|| self.computed(expression), Value::List),
+            Expr::Tuple(tuple) => self
+                .items(&tuple.elts, depth)
+                .map_or_else(|| self.computed(expression), Value::Tuple),
+            Expr::Dict(dict) => self.dict(dict, expression, depth),
+            Expr::UnaryOp(operation) if operation.op == UnaryOp::USub => {
+                match self.value(&operation.operand, depth + 1) {
+                    Value::Int(number) => Value::Int(-number),
+                    Value::Float(number) => Value::Float(-number),
+                    _ => self.computed(expression),
+                }
+            }
+            Expr::BinOp(operation) if operation.op == Operator::Add => {
+                let left = self.value(&operation.left, depth + 1);
+                let right = self.value(&operation.right, depth + 1);
+                sum(left, right).unwrap_or_else(|| self.computed(expression))
+            }
+            _ => self.computed(expression),
+        }
+    }
+
+    fn computed(&self, expression: &Expr) -> Value {
+        Value::Computed(self.source.expression(expression))
+    }
+
+    fn number(&self, number: &Number, expression: &Expr) -> Value {
+        match number {
+            Number::Int(integer) => integer
+                .as_i64()
+                .map_or_else(|| self.computed(expression), Value::Int),
+            Number::Float(number) => Value::Float(*number),
+            Number::Complex { .. } => self.computed(expression),
+        }
+    }
+
+    /// The values of the items, or `None` when a starred item hides how many there are.
+    fn items(&self, items: &[Expr], depth: u32) -> Option<Vec<Value>> {
+        if items.iter().any(Expr::is_starred_expr) {
+            return None;
+        }
+        Some(
+            items
+                .iter()
+                .map(|item| self.value(item, depth + 1))
+                .collect(),
+        )
+    }
+
+    fn dict(&self, dict: &ExprDict, expression: &Expr, depth: u32) -> Value {
+        let items = dict.items.iter().map(|item| {
+            let key = item.key.as_ref()?;
+            Some((
+                self.value(key, depth + 1),
+                self.value(&item.value, depth + 1),
+            ))
+        });
+        items
+            .collect::<Option<Vec<_>>>()
+            .map_or_else(|| self.computed(expression), Value::Dict)
+    }
+}
+
+fn sum(left: Value, right: Value) -> Option<Value> {
+    match (left, right) {
+        (Value::Str(left), Value::Str(right)) => Some(Value::Str(format!("{left}{right}").into())),
+        (Value::List(left), Value::List(right)) => {
+            Some(Value::List(left.into_iter().chain(right).collect()))
+        }
+        (Value::Tuple(left), Value::Tuple(right)) => {
+            Some(Value::Tuple(left.into_iter().chain(right).collect()))
+        }
+        _ => None,
+    }
+}

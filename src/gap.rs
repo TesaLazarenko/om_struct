@@ -1,0 +1,166 @@
+//! Reasons why an answer may be incomplete.
+
+use std::fmt;
+use std::path::PathBuf;
+
+use crate::project::Unavailability;
+use crate::text::Name;
+
+/// Three answers to "does it exist".
+#[derive(Clone, Debug, PartialEq)]
+pub enum Lookup<T> {
+    /// It exists.
+    Found(T),
+    /// It does not exist.
+    Absent,
+    /// It is not found, but something that could define it was not understood.
+    Unknown(Vec<Gap>),
+}
+
+impl<T> Lookup<T> {
+    /// The value, if it is found.
+    pub fn found(self) -> Option<T> {
+        match self {
+            Self::Found(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+/// Something that the sources do not tell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Gap {
+    /// A dependency is not loaded, so everything it defines is missing.
+    UnavailableModule {
+        /// The dependency.
+        module: Name,
+        /// Why it is not loaded.
+        reason: Unavailability,
+    },
+    /// A file is broken.
+    UnreadableFile {
+        /// The file.
+        path: PathBuf,
+        /// The line of the problem.
+        line: u32,
+        /// What is wrong.
+        message: Name,
+    },
+    /// `_name`, `_inherit` or `_inherits` of a class is computed.
+    DynamicModel {
+        /// The dotted name of the class.
+        class: Name,
+    },
+    /// A Python base class is not found.
+    UnresolvedBase {
+        /// The dotted name of the class.
+        class: Name,
+        /// The base as it is written.
+        base: Name,
+    },
+    /// Code adds members with computed names to a class.
+    RuntimeMembers {
+        /// The dotted name of the class.
+        class: Name,
+    },
+    /// A module replaces the functions of Odoo that build models.
+    PatchedRegistry {
+        /// The module.
+        module: Name,
+        /// The file that does it.
+        path: PathBuf,
+    },
+    /// `_inherit` or `_inherits` names a model that no visible module declares.
+    MissingParent {
+        /// The model that inherits.
+        model: Name,
+        /// The model that is not found.
+        parent: Name,
+    },
+    /// The model inherits from itself or its bases have no common order.
+    InheritanceConflict {
+        /// The model.
+        model: Name,
+    },
+    /// The field is added to regular models but not to this abstract one.
+    AbstractModelField {
+        /// The field.
+        field: Name,
+    },
+    /// The name belongs to fields and models created in the database.
+    DatabaseField {
+        /// The name.
+        name: Name,
+    },
+}
+
+impl fmt::Display for Gap {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnavailableModule { module, reason } => {
+                write!(formatter, "module {module} is not loaded: {reason}")
+            }
+            Self::UnreadableFile {
+                path,
+                line,
+                message,
+            } => {
+                write!(formatter, "{}:{line}: {message}", path.display())
+            }
+            Self::DynamicModel { class } => {
+                write!(
+                    formatter,
+                    "{class} computes the name of its model or its parents"
+                )
+            }
+            Self::UnresolvedBase { class, base } => {
+                write!(formatter, "the base {base} of {class} is not found")
+            }
+            Self::RuntimeMembers { class } => {
+                write!(formatter, "code adds members to {class} at run time")
+            }
+            Self::PatchedRegistry { module, path } => {
+                write!(
+                    formatter,
+                    "{}: {module} changes how models are built",
+                    path.display()
+                )
+            }
+            Self::MissingParent { model, parent } => {
+                write!(
+                    formatter,
+                    "{model} inherits from {parent}, which no visible module has"
+                )
+            }
+            Self::InheritanceConflict { model } => {
+                write!(formatter, "the bases of {model} have no consistent order")
+            }
+            Self::AbstractModelField { field } => {
+                write!(formatter, "{field} exists only in models with a table")
+            }
+            Self::DatabaseField { name } => {
+                write!(formatter, "{name} may be created in the database")
+            }
+        }
+    }
+}
+
+impl Gap {
+    /// The name of the kind: `MissingParent`.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::UnavailableModule { .. } => "UnavailableModule",
+            Self::UnreadableFile { .. } => "UnreadableFile",
+            Self::DynamicModel { .. } => "DynamicModel",
+            Self::UnresolvedBase { .. } => "UnresolvedBase",
+            Self::RuntimeMembers { .. } => "RuntimeMembers",
+            Self::PatchedRegistry { .. } => "PatchedRegistry",
+            Self::MissingParent { .. } => "MissingParent",
+            Self::InheritanceConflict { .. } => "InheritanceConflict",
+            Self::AbstractModelField { .. } => "AbstractModelField",
+            Self::DatabaseField { .. } => "DatabaseField",
+        }
+    }
+}

@@ -1,0 +1,333 @@
+//! Which classes build a model and in what order they stand.
+
+use om_struct::{Lookup, ModelKind};
+
+use crate::sources::{Sources, answer, classes, model};
+
+const ORDER: &str = "
+class Order(models.Model):
+    _name = 'order'
+";
+
+#[test]
+fn an_extension_stands_before_what_it_extends() {
+    let sources = Sources::new("18.0")
+        .module("order", &["base"], ORDER)
+        .module(
+            "left",
+            &["order"],
+            "
+class First(models.Model):
+    _inherit = 'order'
+
+class Second(models.Model):
+    _inherit = 'order'
+",
+        )
+        .module(
+            "right",
+            &["order"],
+            "
+class Order(models.Model):
+    _inherit = 'order'
+",
+        )
+        .manifest("both", "{'depends': ['left', 'right']}");
+    let expected = ["left.Second", "left.First", "order.Order", "base.Base"];
+    assert_eq!(classes(model(&sources.view("left"), "order")), expected);
+    let expected = [
+        "right.Order",
+        "left.Second",
+        "left.First",
+        "order.Order",
+        "base.Base",
+    ];
+    assert_eq!(classes(model(&sources.view("both"), "order")), expected);
+    assert_eq!(answer(sources.view("base").model("order")), "absent");
+}
+
+#[test]
+fn a_model_declared_again_replaces_the_old_one() {
+    let sources = Sources::new("18.0")
+        .module("order", &["base"], ORDER)
+        .module("again", &["order"], ORDER);
+    let view = sources.view("again");
+    assert_eq!(classes(model(&view, "order")), ["again.Order", "base.Base"]);
+}
+
+#[test]
+fn several_parents_stand_in_the_written_order() {
+    let view = Sources::new("20.0")
+        .module(
+            "mail",
+            &["base"],
+            "
+class Thread(models.AbstractModel):
+    _name = 'mail.thread'
+
+class Activity(models.AbstractModel):
+    _name = 'mail.activity'
+    _inherit = ['mail.thread']
+
+class Order(models.Model):
+    _name = 'order'
+    _inherit = ['mail.activity', 'mail.thread']
+",
+        )
+        .view("mail");
+    let order = model(&view, "order");
+    let expected = ["mail.Order", "mail.Activity", "mail.Thread", "base.Base"];
+    assert_eq!(classes(order), expected);
+    let declared: Vec<_> = order.declared_by().map(|module| module.name()).collect();
+    assert_eq!(declared, ["mail"]);
+    assert_eq!(order.kind(), ModelKind::Regular);
+    assert_eq!(model(&view, "mail.thread").kind(), ModelKind::Abstract);
+}
+
+#[test]
+fn extending_a_parent_reaches_the_models_that_inherit_it() {
+    let view = Sources::new("18.0")
+        .module(
+            "mail",
+            &["base"],
+            "
+class Thread(models.AbstractModel):
+    _name = 'mail.thread'
+
+class Order(models.Model):
+    _name = 'order'
+    _inherit = 'mail.thread'
+
+class ThreadExtension(models.AbstractModel):
+    _inherit = 'mail.thread'
+",
+        )
+        .view("mail");
+    let expected = [
+        "mail.Order",
+        "mail.ThreadExtension",
+        "mail.Thread",
+        "base.Base",
+    ];
+    assert_eq!(classes(model(&view, "order")), expected);
+}
+
+#[test]
+fn a_list_in_inherit_without_a_name() {
+    let write = |version| {
+        Sources::new(version)
+            .module(
+                "order",
+                &["base"],
+                "
+class Order(models.Model):
+    _name = 'order'
+
+class SaleOrderLine(models.Model):
+    _inherit = ['order']
+",
+            )
+            .view("order")
+    };
+    let old = write("18.0");
+    let expected = ["order.SaleOrderLine", "order.Order", "base.Base"];
+    assert_eq!(classes(model(&old, "order")), expected);
+    assert_eq!(answer(old.model("sale.order.line")), "absent");
+    let new = write("19.0");
+    assert_eq!(classes(model(&new, "order")), ["order.Order", "base.Base"]);
+    assert_eq!(classes(model(&new, "sale.order.line")), expected);
+}
+
+#[test]
+fn a_class_without_a_name_is_named_after_itself() {
+    let name = |version| {
+        let models = "
+class SaleOrder(models.TransientModel):
+    pass
+";
+        let view = Sources::new(version)
+            .module("order", &["base"], models)
+            .view("order");
+        let wizard = view
+            .models()
+            .find(|model| model.kind() == ModelKind::Transient);
+        wizard.unwrap().name().to_owned()
+    };
+    assert_eq!(name("18.0"), "SaleOrder");
+    assert_eq!(name("19.0"), "sale.order");
+}
+
+#[test]
+fn names_assigned_earlier_are_known() {
+    let view = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "
+PREFIX = 'sale'
+
+class Order(models.Model):
+    _name = PREFIX + '.order'
+
+class Extension(models.Model):
+    _name = 'sale.order'
+    _inherit = _name
+
+class Wrapped(models.Model):
+    _name = 'sale.order'
+    _inherit = [_name, 'res.partner']
+",
+        )
+        .view("order");
+    let expected = [
+        "order.Wrapped",
+        "order.Extension",
+        "order.Order",
+        "base.Partner",
+        "base.Base",
+    ];
+    assert_eq!(classes(model(&view, "sale.order")), expected);
+}
+
+#[test]
+fn python_mixins_take_part_in_the_order() {
+    let view = Sources::new("20.0")
+        .module(
+            "order",
+            &["base"],
+            "
+from odoo.addons.base.mixins import Printable
+from .tools import Named as Titled
+
+class Order(Titled, Printable, models.Model):
+    _name = 'order'
+",
+        )
+        .file(
+            "addons/order/tools.py",
+            "class Named:\n    def title(self):\n        pass\n",
+        )
+        .file(
+            "odoo/odoo/addons/base/mixins.py",
+            "class Printable:\n    def print(self):\n        pass\n",
+        )
+        .view("order");
+    let order = model(&view, "order");
+    let expected = ["order.Order", "order.Named", "base.Printable", "base.Base"];
+    assert_eq!(classes(order), expected);
+    assert_eq!(answer(order.method("title")), "found");
+    assert_eq!(answer(order.method("print")), "found");
+}
+
+#[test]
+fn imports_and_not_file_names_give_the_order() {
+    let sources = Sources::new("18.0")
+        .manifest("order", "{'depends': ['base']}")
+        .file("addons/order/__init__.py", "from . import zebra, folder\n")
+        .file(
+            "addons/order/zebra.py",
+            "from odoo import models\n\nclass Zebra(models.Model):\n    _name = 'order'\n",
+        )
+        .file(
+            "addons/order/folder/__init__.py",
+            "from .apple import Apple\n",
+        )
+        .file(
+            "addons/order/folder/apple.py",
+            "from odoo import models\n\nclass Apple(models.Model):\n    _inherit = 'order'\n",
+        )
+        .file(
+            "addons/order/forgotten.py",
+            "from odoo import models\n\nclass Forgotten(models.Model):\n    _inherit = 'order'\n",
+        );
+    let view = sources.view("order");
+    let expected = ["order.Apple", "order.Zebra", "base.Base"];
+    assert_eq!(classes(model(&view, "order")), expected);
+}
+
+#[test]
+fn a_folder_without_init_is_a_package() {
+    let view = Sources::new("18.0")
+        .manifest("order", "{'depends': ['base']}")
+        .file("addons/order/__init__.py", "from .models import order\n")
+        .file(
+            "addons/order/models/order.py",
+            "from odoo import models\n\nclass Order(models.Model):\n    _name = 'order'\n",
+        )
+        .view("order");
+    assert_eq!(answer(view.model("order")), "found");
+}
+
+#[test]
+fn statements_around_classes() {
+    let view = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    class Checked(models.Model):
+        _name = 'checked'
+
+try:
+    import something
+
+    class Tried(models.Model):
+        _name = 'tried'
+except ImportError:
+    class Failed(models.Model):
+        _name = 'failed'
+
+if something:
+    class Yes(models.Model):
+        _name = 'yes'
+else:
+    class No(models.Model):
+        _name = 'no'
+
+def build():
+    class Inner(models.Model):
+        _name = 'inner'
+
+class Hidden(models.Model):
+    _name = 'hidden'
+    _register = False
+",
+        )
+        .view("order");
+    let exists = |name| matches!(view.model(name), Lookup::Found(_));
+    let names = ["checked", "tried", "failed", "yes", "no", "inner", "hidden"];
+    let found: Vec<_> = names.into_iter().filter(|name| exists(name)).collect();
+    assert_eq!(found, ["tried", "yes", "no"]);
+}
+
+#[test]
+fn a_class_of_another_module_is_registered_once_and_there() {
+    let sources = Sources::new("18.0")
+        .module("order", &["base"], ORDER)
+        .module(
+            "child",
+            &["order"],
+            "
+from odoo.addons.order.models import Order
+
+class Child(Order):
+    _name = 'child'
+",
+        );
+    let snapshot = sources.snapshot();
+    let names = |module| {
+        let module = snapshot.module(module).unwrap();
+        let names = module
+            .definitions()
+            .map(|class| class.class_name().to_owned());
+        names.collect::<Vec<_>>()
+    };
+    assert_eq!(names("order"), ["Order"]);
+    assert_eq!(names("child"), ["Child"]);
+    let view = sources.view("child");
+    let expected = ["child.Child", "order.Order", "base.Base"];
+    assert_eq!(classes(model(&view, "child")), expected);
+}

@@ -1,0 +1,110 @@
+//! What one file says, without anything learnt from other files or from the version of Odoo.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::member::MethodFacts;
+use crate::text::{Name, Place};
+use crate::value::{Argument, Value};
+
+/// The facts of one Python file.
+#[derive(Debug, Default)]
+pub(crate) struct FileFacts {
+    pub(crate) statements: Vec<Statement>,
+    pub(crate) breakage: Option<Breakage>,
+}
+
+/// Why a file was not understood completely.
+#[derive(Clone, Debug)]
+pub(crate) struct Breakage {
+    pub(crate) line: u32,
+    pub(crate) message: Name,
+    /// Strings of the file that may be names of models; `None` when there is no text at all.
+    pub(crate) mentioned: Option<BTreeSet<Name>>,
+}
+
+/// A statement of a module that matters for its classes, in execution order.
+#[derive(Debug)]
+pub(crate) enum Statement {
+    /// `import path` or `import path as alias`.
+    Import { path: Name, alias: Option<Name> },
+    /// `from .path import name as alias, …`.
+    ImportFrom {
+        level: u32,
+        path: Option<Name>,
+        names: Vec<(Name, Option<Name>)>,
+    },
+    /// `class …`.
+    Class(ClassFacts),
+    /// `name = other.name`.
+    Alias { name: Name, target: Name },
+    /// Any other assignment or a function: the name does not stand for a class.
+    Rebind(Name),
+    /// `owner.name = …`, with the value when it is a dotted name.
+    SetAttribute {
+        owner: Name,
+        name: Name,
+        value: Option<Name>,
+    },
+}
+
+/// One `class` statement.
+#[derive(Debug)]
+pub(crate) struct ClassFacts {
+    pub(crate) name: Name,
+    pub(crate) place: Place,
+    /// Texts of base classes, dotted names where possible.
+    pub(crate) bases: Vec<Name>,
+    /// Values of the attributes that build a model.
+    pub(crate) attributes: BTreeMap<Name, Value>,
+    pub(crate) members: Vec<WrittenMember>,
+    /// Whether code adds members with computed names.
+    pub(crate) has_runtime_members: bool,
+}
+
+/// A name in a class body.
+#[derive(Debug)]
+pub(crate) struct WrittenMember {
+    pub(crate) name: Name,
+    pub(crate) place: Place,
+    pub(crate) content: WrittenContent,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum WrittenContent {
+    Method(MethodFacts),
+    /// A call of a dotted name; whether it is a field is known after imports are resolved.
+    Call(CallFacts),
+    Attribute,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CallFacts {
+    pub(crate) callee: Name,
+    pub(crate) arguments: Vec<Argument>,
+    pub(crate) has_unpack: bool,
+}
+
+/// The part of `__manifest__.py` that decides which modules are loaded and in what order.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ManifestFacts {
+    pub(crate) depends: Vec<Name>,
+    pub(crate) installable: bool,
+    pub(crate) auto_install: AutoInstall,
+    pub(crate) version: Option<Name>,
+}
+
+/// When Odoo installs a module by itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AutoInstall {
+    /// Never.
+    No,
+    /// As soon as these modules are installed. An empty list means always.
+    When(Vec<Name>),
+}
+
+/// Why a text cannot be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SyntaxProblem {
+    pub(crate) line: u32,
+    pub(crate) message: Name,
+}

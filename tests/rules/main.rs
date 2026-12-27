@@ -1,0 +1,9 @@
+//! The rules of Odoo on small sources, one test per rule.
+
+mod classes;
+mod delegation;
+mod files;
+mod members;
+mod modules;
+mod sources;
+mod unknown;

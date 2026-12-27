@@ -1,0 +1,618 @@
+//! Compares the library with the structure that the real Odoo builds.
+//!
+//! See `tests/oracle/README.md` for how to prepare the data and run these tests.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Debug;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use om_struct::{
+    Binding, Gap, Lookup, MemberContent, ModelKind, ModelName, ModelRef, ModuleRef, ParameterKind,
+    Problem, Project, Signature, Snapshot, Unavailability, Value, View,
+};
+
+const ALL: &str = "*";
+
+/// The data written by `dump.py` and the snapshot of the same sources.
+struct Case {
+    dump: PathBuf,
+    snapshot: Snapshot,
+}
+
+/// Collects differences so that one run shows all of them.
+#[derive(Default)]
+struct Differences {
+    checked: usize,
+    found: Vec<String>,
+}
+
+impl Differences {
+    fn check<T: PartialEq + Debug>(&mut self, what: impl FnOnce() -> String, ours: &T, odoo: &T) {
+        self.checked += 1;
+        if ours != odoo {
+            self.found
+                .push(format!("{}\n    ours {ours:?}\n    odoo {odoo:?}", what()));
+        }
+    }
+
+    fn finish(self, what: &str) {
+        println!(
+            "{what}: {} checked, {} differ",
+            self.checked,
+            self.found.len()
+        );
+        assert!(self.checked > 0, "nothing was compared");
+        let shown: Vec<_> = self.found.iter().take(15).map(String::as_str).collect();
+        assert!(
+            self.found.is_empty(),
+            "{} differences:\n{}",
+            self.found.len(),
+            shown.join("\n")
+        );
+    }
+}
+
+impl Case {
+    fn new(version: &str) -> Self {
+        let sources = std::env::var("OM_STRUCT_ODOO_SOURCES")
+            .expect("OM_STRUCT_ODOO_SOURCES must name the directory with 17.0 … 20.0");
+        let odoo = PathBuf::from(sources).join(version);
+        Self::open(version, &odoo, &[])
+    }
+
+    fn open(dump: &str, odoo: &PathBuf, addons: &[PathBuf]) -> Self {
+        let dump = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target/oracle")
+            .join(dump);
+        Self {
+            dump,
+            snapshot: Project::open(odoo, addons).unwrap().snapshot(),
+        }
+    }
+
+    fn lines(&self, file: &str) -> Vec<Vec<String>> {
+        let text =
+            fs::read_to_string(self.dump.join(file)).expect("run tests/oracle/dump.py first");
+        text.lines()
+            .map(|line| line.split('\t').map(str::to_owned).collect())
+            .collect()
+    }
+
+    fn view(&self, name: &str) -> View {
+        if name == ALL {
+            self.snapshot.view_all()
+        } else {
+            self.snapshot.view(name).unwrap()
+        }
+    }
+}
+
+/// Runs the check on every line, the lines being shared between threads.
+fn in_parallel<T: Sync>(items: &[T], check: impl Fn(&T, &mut Differences) + Sync) -> Differences {
+    let threads = std::thread::available_parallelism()
+        .map_or(4, usize::from)
+        .min(8);
+    let mut total = Differences::default();
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|worker| {
+                let check = &check;
+                scope.spawn(move || {
+                    let mut differences = Differences::default();
+                    let own = items.iter().skip(worker).step_by(threads);
+                    own.for_each(|item| check(item, &mut differences));
+                    differences
+                })
+            })
+            .collect();
+        for worker in workers {
+            let part = worker.join().unwrap();
+            total.checked += part.checked;
+            total.found.extend(part.found);
+        }
+    });
+    total
+}
+
+fn modules_match(case: &Case) {
+    let odoo: Vec<_> = case.lines("modules.txt").into_iter().flatten().collect();
+    let loaded = case
+        .snapshot
+        .modules()
+        .filter(|module| module.unavailability().is_none());
+    let ours: Vec<_> = loaded.map(|module| module.name().to_owned()).collect();
+    let mut differences = Differences::default();
+    differences.check(|| "order of modules".into(), &ours, &odoo);
+    println!("{} modules", ours.len());
+    differences.finish("modules");
+}
+
+/// Name, then type of a field or binding and signature of a method.
+type Members = BTreeMap<String, String>;
+
+struct OdooClass {
+    module: String,
+    name: String,
+    model: String,
+    fields: Members,
+    methods: Members,
+}
+
+fn odoo_classes(case: &Case) -> (Vec<OdooClass>, Vec<String>) {
+    let mut classes: Vec<OdooClass> = Vec::new();
+    let mut base = Vec::new();
+    for line in case.lines("classes.tsv") {
+        let line: Vec<_> = line.iter().map(String::as_str).collect();
+        match line[..] {
+            ["C", module, name, model] => classes.push(OdooClass {
+                module: module.into(),
+                name: name.into(),
+                model: model.into(),
+                fields: Members::new(),
+                methods: Members::new(),
+            }),
+            ["F", name, kind] => {
+                classes
+                    .last_mut()
+                    .unwrap()
+                    .fields
+                    .insert(name.into(), kind.into());
+            }
+            ["M", name, binding, signature] => {
+                let methods = &mut classes.last_mut().unwrap().methods;
+                methods.insert(name.into(), format!("{binding} {signature}"));
+            }
+            ["B", ref names @ ..] => base = names.iter().map(|&name| name.to_owned()).collect(),
+            _ => panic!("unexpected line {line:?}"),
+        }
+    }
+    (classes, base)
+}
+
+fn signature_text(signature: &Signature) -> String {
+    let parameters = signature.parameters().iter().map(|parameter| {
+        let mark = match parameter.kind {
+            ParameterKind::PositionalOnly => "/",
+            ParameterKind::PositionalOrKeyword => "",
+            ParameterKind::VarPositional => "*",
+            ParameterKind::KeywordOnly => "k",
+            ParameterKind::VarKeyword => "**",
+        };
+        let default = match &parameter.default {
+            None => String::new(),
+            Some(value @ (Value::None | Value::Bool(_) | Value::Int(_))) => format!("={value}"),
+            Some(_) => "=".into(),
+        };
+        format!("{mark}{}{default}", parameter.name)
+    });
+    parameters.collect::<Vec<_>>().join(",")
+}
+
+/// A class in a loop is created many times, but it is written once.
+fn without_repeated_loops(classes: &[OdooClass]) -> impl Iterator<Item = &OdooClass> {
+    let mut previous = "";
+    classes.iter().filter(move |class| {
+        let is_repeated = class.name == previous && class.name.ends_with(".NewModel");
+        previous = &class.name;
+        !is_repeated
+    })
+}
+
+/// Hides the values of defaults that are written as names of constants.
+fn without_computed_defaults(odoo: &str, ours: &str) -> String {
+    let computed: BTreeSet<_> = ours
+        .split([',', ' '])
+        .filter(|part| part.ends_with('='))
+        .collect();
+    let part = |part: &str| {
+        let name = part.split_inclusive('=').next().unwrap_or(part).to_owned();
+        if computed.contains(&*name) {
+            name
+        } else {
+            part.to_owned()
+        }
+    };
+    let (binding, parameters) = odoo.split_once(' ').unwrap();
+    let parameters: Vec<_> = parameters.split(',').map(part).collect();
+    format!("{binding} {}", parameters.join(","))
+}
+
+fn classes_match(case: &Case) {
+    let mut differences = Differences::default();
+    let (classes, _) = odoo_classes(case);
+    let mut by_module: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for class in &classes {
+        by_module
+            .entry(&class.module)
+            .or_default()
+            .push(&class.name);
+    }
+    by_module.values_mut().for_each(Vec::dedup);
+    for (module, names) in by_module {
+        let ours = case.snapshot.module(module).unwrap();
+        let mut ours: Vec<_> = ours
+            .definitions()
+            .map(|class| class.qualified_name())
+            .collect();
+        ours.dedup();
+        differences.check(|| format!("classes of {module}"), &ours, &names);
+    }
+    let modules: Vec<_> = case.snapshot.modules().collect();
+    let ours = modules
+        .iter()
+        .filter(|module| module.unavailability().is_none())
+        .flat_map(ModuleRef::definitions);
+    let gaps = case.snapshot.view_all().gaps();
+    let changed_by_code: BTreeSet<&str> = gaps
+        .iter()
+        .filter_map(|gap| match gap {
+            Gap::RuntimeMembers { class } => Some(&**class),
+            _ => None,
+        })
+        .collect();
+    let mut wrapped = 0;
+    for (ours, class) in ours.zip(without_repeated_loops(&classes)) {
+        differences.check(
+            || "name of a class".into(),
+            &ours.qualified_name(),
+            &&*class.name,
+        );
+        let ModelName::Literal(name) = ours.model() else {
+            continue;
+        };
+        differences.check(
+            || format!("model of {}", class.name),
+            &&**name,
+            &&*class.model,
+        );
+        let mut fields = Members::new();
+        let mut methods = Members::new();
+        for member in ours.members() {
+            match member.content() {
+                MemberContent::Field(field) => {
+                    fields.insert(member.name().into(), field.kind().into());
+                }
+                MemberContent::Method(method) => {
+                    let binding = match method.binding() {
+                        Binding::Instance => "instance",
+                        Binding::Class => "classmethod",
+                        Binding::Static => "staticmethod",
+                        Binding::Property => "property",
+                    };
+                    let signature = signature_text(method.signature());
+                    methods.insert(member.name().into(), format!("{binding} {signature}"));
+                }
+                MemberContent::Attribute => {}
+            }
+        }
+        let mut odoo_methods = class.methods.clone();
+        for (name, text) in &mut odoo_methods {
+            let Some(ours) = methods.get(name) else {
+                continue;
+            };
+            if text.ends_with(" ?") {
+                wrapped += 1;
+                text.clone_from(ours);
+            }
+            *text = without_computed_defaults(text, ours);
+        }
+        if fields != class.fields && changed_by_code.contains(&*class.name) {
+            println!("fields of {} are added at run time", class.name);
+            continue;
+        }
+        differences.check(
+            || format!("fields of {}", class.name),
+            &fields,
+            &class.fields,
+        );
+        differences.check(
+            || format!("methods of {}", class.name),
+            &methods,
+            &odoo_methods,
+        );
+    }
+    println!("{wrapped} methods are hidden by a decorator, only their names are compared");
+    differences.finish("classes");
+}
+
+struct OdooModel {
+    name: String,
+    kind: String,
+    linearization: Vec<String>,
+    delegated: BTreeSet<String>,
+}
+
+fn words(text: &str) -> impl Iterator<Item = String> {
+    text.split(' ')
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+}
+
+/// The models of every view: the lines of the dump turned the other way.
+fn odoo_views(case: &Case) -> Vec<(String, Vec<OdooModel>)> {
+    let mut views: HashMap<String, Vec<OdooModel>> = HashMap::new();
+    for line in case.lines("models.tsv") {
+        let [name, visible, kind, linearization, delegated] = &line[..] else {
+            panic!("unexpected line {line:?}");
+        };
+        for view in words(visible) {
+            views.entry(view).or_default().push(OdooModel {
+                name: name.clone(),
+                kind: kind.clone(),
+                linearization: words(linearization).collect(),
+                delegated: words(delegated).collect(),
+            });
+        }
+    }
+    views.into_iter().collect()
+}
+
+fn models_match(case: &Case) {
+    let views = odoo_views(case);
+    println!("{} views", views.len());
+    let unknown = AtomicUsize::new(0);
+    let incomplete = AtomicUsize::new(0);
+    let differences = in_parallel(&views, |(name, models), differences| {
+        let view = case.view(name);
+        let ours: BTreeSet<_> = view.models().map(|model| model.name()).collect();
+        let known: BTreeSet<_> = models.iter().map(|model| &*model.name).collect();
+        let extra: Vec<_> = ours.difference(&known).collect();
+        differences.check(
+            || format!("models only in our view {name}"),
+            &extra,
+            &Vec::new(),
+        );
+        for model in models {
+            match view.model(&model.name) {
+                Lookup::Found(ours) if ours.gaps().is_empty() => {
+                    model_matches(name, &ours, model, differences);
+                }
+                Lookup::Found(_) => {
+                    incomplete.fetch_add(1, Ordering::Relaxed);
+                }
+                Lookup::Unknown(gaps) => {
+                    let is_computed = gaps
+                        .iter()
+                        .any(|gap| matches!(gap, Gap::DynamicModel { .. }));
+                    differences.check(
+                        || format!("reason why {} is unknown in {name}", model.name),
+                        &is_computed,
+                        &true,
+                    );
+                    unknown.fetch_add(1, Ordering::Relaxed);
+                }
+                Lookup::Absent => {
+                    differences.check(|| format!("{name}: {}", model.name), &"absent", &"exists");
+                }
+            }
+        }
+    });
+    println!("{} models are unknown", unknown.into_inner());
+    println!("{} models have gaps", incomplete.into_inner());
+    differences.finish("models");
+}
+
+fn model_matches(view: &str, ours: &ModelRef<'_>, odoo: &OdooModel, differences: &mut Differences) {
+    let kind = match ours.kind() {
+        ModelKind::Regular => "regular",
+        ModelKind::Abstract => "abstract",
+        ModelKind::Transient => "transient",
+    };
+    let what = |part: &str| format!("{part} of {} in {view}", odoo.name);
+    differences.check(|| what("kind"), &kind, &&*odoo.kind);
+    let linearization: Vec<_> = ours
+        .linearization()
+        .map(|class| class.qualified_name().to_owned())
+        .collect();
+    differences.check(|| what("order"), &linearization, &odoo.linearization);
+    let delegated: BTreeSet<_> = ours
+        .fields()
+        .filter_map(|field| {
+            let parent = field.delegation()?;
+            Some(format!(
+                "{}:{}:{}",
+                field.name(),
+                parent.field,
+                parent.model
+            ))
+        })
+        .collect();
+    differences.check(|| what("delegated fields"), &delegated, &odoo.delegated);
+}
+
+/// Everything that a model of Odoo has is found or unknown, but never absent.
+fn nothing_known_is_absent(case: &Case) {
+    let (classes, base) = odoo_classes(case);
+    let view = case.snapshot.view_all();
+    let differences = in_parallel(&classes, |class, differences| {
+        let Lookup::Found(model) = view.model(&class.model) else {
+            return;
+        };
+        let is_replaced = model
+            .linearization()
+            .all(|definition| definition.qualified_name() != class.name);
+        if is_replaced {
+            return;
+        }
+        for name in class.fields.keys().chain(class.methods.keys()) {
+            let is_absent = matches!(model.member(name), Lookup::Absent);
+            differences.check(|| format!("{}.{name}", class.model), &is_absent, &false);
+        }
+    });
+    differences.finish("members");
+    let mut differences = Differences::default();
+    let partner = view.model("res.partner").found().unwrap();
+    for name in base {
+        let is_absent = matches!(partner.member(&name), Lookup::Absent);
+        differences.check(|| format!("BaseModel.{name}"), &is_absent, &false);
+    }
+    differences.finish("members of BaseModel");
+}
+
+/// Every location points at the name that it stands for.
+fn locations_match(case: &Case) {
+    let mut files: HashMap<PathBuf, String> = HashMap::new();
+    let mut differences = Differences::default();
+    let modules: Vec<_> = case.snapshot.modules().collect();
+    for class in modules.iter().flat_map(ModuleRef::definitions) {
+        for member in class.members() {
+            let location = member.location();
+            let text = files
+                .entry(location.path().to_owned())
+                .or_insert_with(|| fs::read_to_string(location.path()).unwrap());
+            let span = location.span();
+            let written = &text[span.start as usize..span.end as usize];
+            let line = text.lines().nth(location.line() as usize - 1).unwrap();
+            let expected = if member.is_implicit() {
+                class.class_name()
+            } else {
+                member.name()
+            };
+            let is_right = expected.ends_with(written.trim_matches(['\'', '"']))
+                && line[location.column() as usize..].starts_with(written);
+            differences.check(|| format!("{location} {}", member.name()), &is_right, &true);
+        }
+        let found = case.snapshot.definition_of(class.qualified_name());
+        let is_found = found.is_some_and(|found| found.qualified_name() == class.qualified_name());
+        differences.check(|| class.qualified_name().into(), &is_found, &true);
+    }
+    differences.finish("locations");
+}
+
+/// Only computed names of models are not understood in Odoo itself.
+fn gaps_are_only_dynamic_names(case: &Case) {
+    let gaps = case.snapshot.view_all().gaps();
+    let others = gaps
+        .iter()
+        .filter(|gap| !matches!(gap, Gap::DynamicModel { .. }));
+    let others: Vec<_> = others.map(ToString::to_string).collect();
+    println!("{} computed names", gaps.len());
+    assert!(others.is_empty(), "{others:?}");
+    let problems = case.snapshot.problems().into_iter().filter(|problem| {
+        !matches!(
+            problem,
+            Problem::UnavailableModule {
+                reason: Unavailability::NotInstallable,
+                ..
+            }
+        )
+    });
+    assert_eq!(problems.collect::<Vec<_>>(), Vec::new());
+}
+
+macro_rules! compare_with_odoo {
+    ($($module:ident $version:literal)*) => {$(
+        mod $module {
+            use super::*;
+
+            #[test]
+            #[ignore = "needs the sources of Odoo"]
+            fn modules() {
+                modules_match(&Case::new($version));
+            }
+
+            #[test]
+            #[ignore = "needs the sources of Odoo"]
+            fn classes() {
+                classes_match(&Case::new($version));
+            }
+
+            #[test]
+            #[ignore = "needs the sources of Odoo"]
+            fn models() {
+                models_match(&Case::new($version));
+            }
+
+            #[test]
+            #[ignore = "needs the sources of Odoo"]
+            fn members() {
+                nothing_known_is_absent(&Case::new($version));
+            }
+
+            #[test]
+            #[ignore = "needs the sources of Odoo"]
+            fn locations() {
+                locations_match(&Case::new($version));
+            }
+
+            #[test]
+            #[ignore = "needs the sources of Odoo"]
+            fn gaps() {
+                gaps_are_only_dynamic_names(&Case::new($version));
+            }
+        }
+    )*};
+}
+
+compare_with_odoo! {
+    odoo_17 "17.0"
+    odoo_18 "18.0"
+    odoo_19 "19.0"
+    odoo_20 "20.0"
+}
+
+/// The repositories of OCA for Odoo 19.0 with everything that Odoo itself has.
+fn oca() -> Case {
+    let directory = |name: &str| {
+        let path = std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+        PathBuf::from(path)
+    };
+    let odoo = directory("OM_STRUCT_ODOO_SOURCES").join("19.0");
+    let entries = fs::read_dir(directory("OM_STRUCT_OCA")).unwrap();
+    let mut repositories: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
+    repositories.sort();
+    Case::open("oca-19.0", &odoo, &repositories)
+}
+
+#[test]
+#[ignore = "needs the sources of Odoo and OCA"]
+fn oca_modules() {
+    modules_match(&oca());
+}
+
+/// Lists why answers are unknown and checks that whole views are rarely affected.
+#[test]
+#[ignore = "needs the sources of Odoo and OCA"]
+fn oca_gaps() {
+    let case = oca();
+    let mut reasons: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut unknown_views = Vec::new();
+    let modules = case.snapshot.modules();
+    for module in modules.filter(|module| module.unavailability().is_none()) {
+        let view = case.view(module.name());
+        for gap in view.gaps() {
+            let modules = reasons.entry(gap.to_string()).or_default();
+            modules.insert(module.name().to_owned());
+        }
+        let partner = view.model("res.partner").found().unwrap();
+        if matches!(partner.member("no such member"), Lookup::Unknown(_)) {
+            unknown_views.push(module.name().to_owned());
+        }
+    }
+    for (reason, modules) in &reasons {
+        let example = modules.iter().next().unwrap();
+        println!("{:4} views, for example {example}: {reason}", modules.len());
+    }
+    println!("views without certain answers: {unknown_views:?}");
+    assert!(unknown_views.len() <= 12);
+}
+
+#[test]
+#[ignore = "needs the sources of Odoo and OCA"]
+fn oca_classes() {
+    classes_match(&oca());
+}
+
+#[test]
+#[ignore = "needs the sources of Odoo and OCA"]
+fn oca_models() {
+    models_match(&oca());
+}
+
+#[test]
+#[ignore = "needs the sources of Odoo and OCA"]
+fn oca_members() {
+    nothing_known_is_absent(&oca());
+}

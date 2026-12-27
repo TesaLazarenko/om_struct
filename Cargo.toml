@@ -6,8 +6,13 @@ rust-version = "1.100"
 authors = ["Taras Shabaranskyi"]
 license = "Apache-2.0"
 publish = false
+description = "Static structure of Odoo models: inheritance, fields and methods without running Odoo"
+exclude = ["/docs", "/python", "/tests", "/.sources"]
 
 [dependencies]
+ruff_python_ast = "0.0.25"
+ruff_python_parser = { version = "0.0.25", features = ["stacker"] }
+ruff_text_size = "0.0.25"
 
 [lints.rust]
 unsafe_code = "forbid"
@@ -36,7 +41,7 @@ single_char_pattern = "warn"
 needless_raw_strings = "warn"
 needless_raw_string_hashes = "warn"
 
-# Error handling: no panics on malformed logs
+# Error handling: no panics on malformed sources
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
@@ -51,3 +56,6 @@ allow_attributes_without_reason = "deny"
 lto = true
 codegen-units = 1
 strip = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

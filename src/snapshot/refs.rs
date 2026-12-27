@@ -1,0 +1,203 @@
+//! Modules, classes and their members as the public API shows them.
+
+use std::fmt;
+use std::path::Path;
+
+use super::SnapshotData;
+use super::class::{ClassHandle, Member, ModelName};
+use crate::member::MemberContent;
+use crate::project::{Module, Unavailability};
+use crate::syntax::AutoInstall;
+use crate::text::Location;
+
+/// A module of addons.
+#[derive(Clone, Copy)]
+pub struct ModuleRef<'v> {
+    data: &'v SnapshotData,
+    module: &'v Module,
+}
+
+impl<'v> ModuleRef<'v> {
+    pub(crate) fn new(data: &'v SnapshotData, name: &str) -> Option<Self> {
+        Some(Self {
+            data,
+            module: data.layout.modules.get(name)?,
+        })
+    }
+
+    /// The technical name.
+    #[must_use]
+    pub fn name(&self) -> &'v str {
+        &self.module.name
+    }
+
+    /// The directory.
+    #[must_use]
+    pub fn path(&self) -> &'v Path {
+        &self.module.path
+    }
+
+    /// The direct dependencies from the manifest.
+    pub fn depends(&self) -> impl Iterator<Item = &'v str> + use<'v> {
+        self.module.manifest.depends.iter().map(|name| &**name)
+    }
+
+    /// Whether Odoo installs the module by itself, and after which modules.
+    #[must_use]
+    pub fn auto_install(&self) -> &'v AutoInstall {
+        &self.module.manifest.auto_install
+    }
+
+    /// Why Odoo would not load the module; `None` when it would.
+    #[must_use]
+    pub fn unavailability(&self) -> Option<&'v Unavailability> {
+        self.module.unavailable.as_ref()
+    }
+
+    /// The classes that build or extend models, in the order in which Odoo registers them.
+    pub fn definitions(&self) -> impl DoubleEndedIterator<Item = DefinitionRef<'v>> + use<'v> {
+        let data = self.data;
+        let classes = data.definitions(&self.module.name).iter();
+        classes.map(move |class| DefinitionRef { data, class })
+    }
+}
+
+/// One `class` statement: a part of a model, a Python mixin or a class of the ORM.
+#[derive(Clone, Copy)]
+pub struct DefinitionRef<'v> {
+    data: &'v SnapshotData,
+    class: &'v ClassHandle,
+}
+
+impl<'v> DefinitionRef<'v> {
+    pub(crate) fn new(data: &'v SnapshotData, class: &'v ClassHandle) -> Self {
+        Self { data, class }
+    }
+
+    /// The module of the class; `None` for classes of Odoo itself.
+    #[must_use]
+    pub fn module(&self) -> Option<ModuleRef<'v>> {
+        ModuleRef::new(self.data, self.class.module.as_deref()?)
+    }
+
+    /// The model that the class builds or extends.
+    #[must_use]
+    pub fn model(&self) -> &'v ModelName {
+        &self.class.model
+    }
+
+    /// `_inherit` of the class; `None` when it is computed.
+    #[must_use]
+    pub fn inherit(&self) -> Option<Vec<&'v str>> {
+        let names = self.class.inherit.as_ref()?;
+        Some(names.iter().map(|name| &**name).collect())
+    }
+
+    /// `_inherits` of the class as pairs of a model and a field; `None` when it is computed.
+    #[must_use]
+    pub fn inherits(&self) -> Option<Vec<(&'v str, &'v str)>> {
+        let pairs = self.class.inherits.as_ref()?;
+        Some(
+            pairs
+                .iter()
+                .map(|(model, field)| (&**model, &**field))
+                .collect(),
+        )
+    }
+
+    /// The name of the class.
+    #[must_use]
+    pub fn class_name(&self) -> &'v str {
+        &self.class.name
+    }
+
+    /// The dotted name: `odoo.addons.sale.models.sale_order.SaleOrder`.
+    #[must_use]
+    pub fn qualified_name(&self) -> &'v str {
+        &self.class.qualified_name
+    }
+
+    /// Where the class is written.
+    #[must_use]
+    pub fn location(&self) -> Location<'v> {
+        self.class.location()
+    }
+
+    /// The members written in the class, in source order, and those that Odoo adds to it.
+    pub fn members(&self) -> impl Iterator<Item = MemberDefinitionRef<'v>> + use<'v> {
+        let owner = *self;
+        owner
+            .class
+            .members
+            .iter()
+            .map(move |member| MemberDefinitionRef { owner, member })
+    }
+
+    /// The member written in this class under this name.
+    #[must_use]
+    pub fn member(&self, name: &str) -> Option<MemberDefinitionRef<'v>> {
+        let member = self.class.members.get(name)?;
+        Some(MemberDefinitionRef {
+            owner: *self,
+            member,
+        })
+    }
+}
+
+/// One definition of a field, a method or an attribute.
+#[derive(Clone, Copy)]
+pub struct MemberDefinitionRef<'v> {
+    owner: DefinitionRef<'v>,
+    member: &'v Member,
+}
+
+impl<'v> MemberDefinitionRef<'v> {
+    /// The name. `__name` is already changed to `_Class__name`, as Python does.
+    #[must_use]
+    pub fn name(&self) -> &'v str {
+        &self.member.name
+    }
+
+    /// The class that holds the definition.
+    #[must_use]
+    pub fn owner(&self) -> DefinitionRef<'v> {
+        self.owner
+    }
+
+    /// Where the name is written; for an implicit member this is the name of the class.
+    #[must_use]
+    pub fn location(&self) -> Location<'v> {
+        Location::new(&self.owner.class.path, self.member.place)
+    }
+
+    /// Whether Odoo adds the member itself, so the file does not have it.
+    #[must_use]
+    pub fn is_implicit(&self) -> bool {
+        self.member.is_implicit
+    }
+
+    /// What the definition is.
+    #[must_use]
+    pub fn content(&self) -> &'v MemberContent {
+        &self.member.content
+    }
+}
+
+impl fmt::Debug for ModuleRef<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "ModuleRef({})", self.name())
+    }
+}
+
+impl fmt::Debug for DefinitionRef<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "DefinitionRef({})", self.qualified_name())
+    }
+}
+
+impl fmt::Debug for MemberDefinitionRef<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let owner = self.owner.qualified_name();
+        write!(formatter, "MemberDefinitionRef({owner}.{})", self.name())
+    }
+}
