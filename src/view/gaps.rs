@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use super::Registry;
+use super::{Model, Registry};
 use crate::gap::Gap;
 use crate::project::Unavailability;
 use crate::snapshot::{BrokenFile, SnapshotData};
@@ -38,7 +38,7 @@ pub(super) fn spread(
             path: path.to_path_buf(),
         });
     }
-    let mut limited = Vec::new();
+    let mut limited: Vec<(BTreeSet<Name>, Gap)> = Vec::new();
     let visible = |file: &&BrokenFile| {
         file.module
             .as_ref()
@@ -51,18 +51,20 @@ pub(super) fn spread(
             message: file.breakage.message.clone(),
         };
         match (&file.module, &file.breakage.mentioned) {
-            (Some(_), Some(names)) => limited.push((names.clone(), gap)),
+            (Some(_), Some(names)) => {
+                let is_touched = |model: &&mut Model| {
+                    let mut classes = model.linearization.iter();
+                    names.contains(&model.name) || classes.any(|class| class.path == file.path)
+                };
+                for model in registry.models.iter_mut().filter(is_touched) {
+                    model.gaps.push(gap.clone());
+                }
+                limited.push((names.clone(), gap));
+            }
             _ => registry.everywhere.push(gap),
         }
     }
-    for (names, gap) in &limited {
-        for name in names {
-            let position = registry.positions.get(name);
-            if let Some(model) = position.and_then(|at| registry.models.get_mut(*at)) {
-                model.gaps.push(gap.clone());
-            }
-        }
-    }
+    add_changed_classes(data, modules, registry);
     add_missing_delegations(registry);
     pass_to_heirs(registry);
     limited
@@ -71,6 +73,31 @@ pub(super) fn spread(
 /// A module that only waits for a dependency adds nothing to the reason of that dependency.
 fn waits_for_another(reason: &Unavailability, modules: &BTreeSet<Name>) -> bool {
     matches!(reason, Unavailability::Dependency(name) if modules.contains(name))
+}
+
+/// Models with classes that other files change by assignments.
+fn add_changed_classes(data: &SnapshotData, modules: &BTreeSet<Name>, registry: &mut Registry) {
+    let visible = data
+        .loaded
+        .changed
+        .iter()
+        .filter(|(module, _)| modules.contains(*module));
+    let changed: BTreeSet<&Name> = visible.flat_map(|(_, classes)| classes).collect();
+    if changed.is_empty() {
+        return;
+    }
+    for model in &mut registry.models {
+        let classes = model
+            .linearization
+            .iter()
+            .map(|class| &class.qualified_name);
+        let gaps = classes
+            .filter(|class| changed.contains(class))
+            .map(|class| Gap::RuntimeMembers {
+                class: class.clone(),
+            });
+        model.gaps.extend(gaps);
+    }
 }
 
 fn add_missing_delegations(registry: &mut Registry) {

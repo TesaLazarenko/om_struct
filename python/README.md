@@ -37,6 +37,7 @@ means that something which could define the name was not understood, and `gaps` 
 - It does not read XML, JavaScript and access rights.
 - Fields created in the database (`x_...`) and members added by running code are not seen; the answer about them is
   `UNKNOWN`.
+- Classes made inside functions or by `type(...)` and code that patches classes in a loop are not seen.
 - A signature is shown as it is written. A decorator may change what callers really pass.
 
 ## For tools that run often
@@ -45,3 +46,6 @@ means that something which could define the name was not understood, and `gaps` 
 nothing has to be read. If it did, compare `view.fingerprint()`: it changes only when the structure does, not with
 comments or bodies of methods. In a long process call `project.refresh()` and take a new snapshot; unchanged files are
 not parsed again.
+
+Neither notices a file that changed without a new size or time, and `project.fingerprint` does not look at modules that
+are imported but missing in `depends`. A process that forks should do so before it starts threads that use a project.

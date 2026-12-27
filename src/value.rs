@@ -131,6 +131,7 @@ fn write_string(formatter: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
 
 /// One argument of a call.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Argument {
     /// The keyword, or the parameter that a positional argument fills. `None` when it is unknown.
     pub name: Option<Name>,

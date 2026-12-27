@@ -65,6 +65,20 @@ fn structure_notices_every_visible_change() {
 }
 
 #[test]
+fn structure_notices_defaults_of_a_class_of_fields() {
+    let text = "
+class Price(fields.Integer):
+    readonly = True
+
+class Order(models.Model):
+    _name = 'order'
+    price = Price()
+";
+    let changed = text.replace("readonly = True", "readonly = False");
+    assert_ne!(structure(text), structure(&changed));
+}
+
+#[test]
 fn structure_notices_dependencies() {
     let before = sources().view("order").fingerprint();
     let after = sources()

@@ -39,6 +39,7 @@ class TransientModel(Model):
 const FIELDS: &str = "
 class Field:
     type = None
+    string = help = related = compute = inverse = search = None
     store = True
     readonly = False
     required = False

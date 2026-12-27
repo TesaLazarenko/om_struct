@@ -6,6 +6,7 @@ use super::{Model, View};
 use crate::fingerprint::Digest;
 use crate::gap::Gap;
 use crate::member::{Decorator, FieldFacts, MemberContent, MethodFacts};
+use crate::rules::FLAGS;
 use crate::snapshot::{Class, ClassHandle};
 use crate::value::Argument;
 
@@ -72,7 +73,7 @@ fn add_model(digest: &mut Digest, model: &Model) {
 fn add_class(digest: &mut Digest, class: &Class) {
     digest.add((&class.model, &class.inherit, &class.inherits));
     for member in class.members.iter() {
-        digest.add((&member.name, member.is_implicit));
+        digest.add((&member.name, member.is_implicit, member.is_computed));
         match &member.content {
             MemberContent::Field(field) => add_field(digest, field),
             MemberContent::Method(method) => add_method(digest, method),
@@ -84,16 +85,19 @@ fn add_class(digest: &mut Digest, class: &Class) {
 fn add_field(digest: &mut Digest, field: &FieldFacts) {
     digest.add(("field", &field.class.qualified_name, &field.kind));
     digest.add(field.has_unpack);
+    for flag in FLAGS {
+        digest.add(field.class.attribute(flag).map(ToString::to_string));
+    }
     add_arguments(digest, &field.arguments);
 }
 
 fn add_method(digest: &mut Digest, method: &MethodFacts) {
-    digest.add(("method", method.binding, &method.signature.returns));
-    digest.add_text(&method.signature);
-    for parameter in &method.signature.parameters {
+    digest.add(("method", method.binding(), method.signature().returns()));
+    digest.add_text(method.signature());
+    for parameter in method.signature().parameters() {
         digest.add(&parameter.annotation);
     }
-    for Decorator { name, arguments } in &method.decorators {
+    for Decorator { name, arguments } in method.decorators() {
         digest.add(name);
         add_arguments(digest, arguments);
     }

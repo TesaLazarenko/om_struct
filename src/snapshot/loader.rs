@@ -7,8 +7,10 @@ use std::sync::Arc;
 
 use super::cache::{FileCache, Stamp, read_facts};
 use super::class::ClassHandle;
+use super::prefetch::is_not_imported;
+use crate::files::python_files;
 use crate::project::Layout;
-use crate::syntax::{Breakage, FileFacts, Statement, mentioned_models};
+use crate::syntax::{Breakage, Condition, FileFacts, Statement, Step, mentioned_models};
 use crate::text::Name;
 use rustc_hash::FxHashMap;
 
@@ -34,11 +36,13 @@ pub(crate) struct Loaded {
     pub(crate) broken: Vec<BrokenFile>,
     /// Modules that replace the functions of Odoo that build models, with the file.
     pub(crate) patches: BTreeMap<Name, Arc<Path>>,
+    /// Modules that add members to classes from other files, with the dotted names of these.
+    pub(crate) changed: BTreeMap<Name, BTreeSet<Name>>,
 }
 
 /// What a name in a module stands for.
 #[derive(Clone, Debug, PartialEq)]
-enum Binding {
+enum Target {
     Module(Name),
     Class(ClassHandle),
     /// `name` of `module`; looked up only when it is needed.
@@ -69,7 +73,7 @@ enum Source {
 pub(super) struct Loader<'l> {
     pub(super) layout: &'l Layout,
     cache: &'l FileCache<FileFacts>,
-    namespaces: FxHashMap<Name, FxHashMap<Name, Binding>>,
+    namespaces: FxHashMap<Name, FxHashMap<Name, Target>>,
     /// Whether modules that were only named, not run, have a file.
     existing: FxHashMap<Name, bool>,
     pub(super) loaded: Loaded,
@@ -97,32 +101,32 @@ impl<'l> Loader<'l> {
     /// The class that a dotted name stands for in a file.
     pub(super) fn class_named(&mut self, file: &Name, dotted: &str) -> Option<ClassHandle> {
         match self.lookup(file, dotted)? {
-            Binding::Class(class) => Some(class),
+            Target::Class(class) => Some(class),
             _ => None,
         }
     }
 
     /// A class of Odoo itself by its dotted name.
     pub(super) fn core_class(&mut self, module: &str, name: &str) -> Option<ClassHandle> {
-        let member = Binding::Member {
+        let member = Target::Member {
             module: module.into(),
             name: name.into(),
         };
         match self.resolve(member)? {
-            Binding::Class(class) => Some(class),
+            Target::Class(class) => Some(class),
             _ => None,
         }
     }
 
-    fn lookup(&mut self, file: &Name, dotted: &str) -> Option<Binding> {
+    fn lookup(&mut self, file: &Name, dotted: &str) -> Option<Target> {
         let mut parts = dotted.split('.');
         let first = self.namespaces.get(file)?.get(parts.next()?)?.clone();
         let mut current = self.resolve(first)?;
         for part in parts {
-            let Binding::Module(module) = current else {
+            let Target::Module(module) = current else {
                 return None;
             };
-            current = self.resolve(Binding::Member {
+            current = self.resolve(Target::Member {
                 module,
                 name: part.into(),
             })?;
@@ -131,10 +135,10 @@ impl<'l> Loader<'l> {
     }
 
     /// Follows re-exports to a module or a class.
-    fn resolve(&mut self, binding: Binding) -> Option<Binding> {
-        let mut current = binding;
+    fn resolve(&mut self, target: Target) -> Option<Target> {
+        let mut current = target;
         for _ in 0..MAX_REEXPORTS {
-            let Binding::Member { module, name } = &current else {
+            let Target::Member { module, name } = &current else {
                 return Some(current);
             };
             if !is_addon(module) {
@@ -152,7 +156,7 @@ impl<'l> Loader<'l> {
                     if !self.exists(&child) {
                         return None;
                     }
-                    Binding::Module(child)
+                    Target::Module(child)
                 }
             };
         }
@@ -205,8 +209,7 @@ impl<'l> Loader<'l> {
                 path.join(relative(rest))
             });
         }
-        let is_odoo = dotted == "odoo" || dotted.starts_with("odoo.");
-        is_odoo.then(|| self.layout.odoo.join(relative(dotted)))
+        is_odoo(dotted).then(|| self.layout.odoo.join(relative(dotted)))
     }
 
     /// Runs a module of addons after the packages that hold it.
@@ -224,7 +227,7 @@ impl<'l> Loader<'l> {
             if is_new && let Some(names) = self.namespaces.get_mut(&parent) {
                 names
                     .entry(part.into())
-                    .or_insert_with(|| Binding::Module(current.clone()));
+                    .or_insert_with(|| Target::Module(current.clone()));
             }
             parent = current;
         }
@@ -260,10 +263,25 @@ impl<'l> Loader<'l> {
         if let Some(breakage) = &facts.breakage {
             self.report(&file, breakage);
         }
-        for statement in &facts.statements {
-            self.statement(&file, statement);
-        }
+        self.run_steps(&file, &facts.steps);
         true
+    }
+
+    /// Runs the statements; handlers of `try` only when something in its body is not found.
+    fn run_steps(&mut self, file: &FileContext, steps: &[Step]) {
+        let mut failed = BTreeSet::new();
+        for step in steps {
+            let is_skipped = step.conditions.iter().any(
+                |condition| matches!(condition, Condition::Failed(number) if !failed.contains(number)),
+            );
+            if !is_skipped && !self.statement(file, step) {
+                let mut tries = step.conditions.iter().rev();
+                failed.extend(tries.find_map(|condition| match condition {
+                    Condition::Trying(number) => Some(*number),
+                    _ => None,
+                }));
+            }
+        }
     }
 
     fn report(&mut self, file: &FileContext, breakage: &Breakage) {
@@ -279,8 +297,22 @@ impl<'l> Loader<'l> {
         });
     }
 
-    fn statement(&mut self, file: &FileContext, statement: &Statement) {
-        match statement {
+    /// Notes something that may hide any model.
+    fn report_line(&mut self, file: &FileContext, line: u32, message: &str) {
+        if file.module.is_some() {
+            let breakage = Breakage {
+                line,
+                message: message.into(),
+                mentioned: None,
+            };
+            self.report(file, &breakage);
+        }
+    }
+
+    /// `false` when the statement would raise an error, as far as it is known.
+    fn statement(&mut self, file: &FileContext, step: &Step) -> bool {
+        let is_certain = !step.conditions.contains(&Condition::Perhaps);
+        match &step.statement {
             Statement::Import { path, alias } => {
                 self.import_addon(path);
                 let (name, target) = if let Some(alias) = alias {
@@ -289,53 +321,112 @@ impl<'l> Loader<'l> {
                     let first = Name::from(path.split('.').next().unwrap_or(path));
                     (first.clone(), first)
                 };
-                self.bind(file, name, Binding::Module(target));
+                self.bind(file, name, Some(Target::Module(target)), is_certain);
+                !is_odoo(path) || self.exists(path)
             }
-            Statement::ImportFrom { level, path, names } => {
+            Statement::ImportFrom {
+                level,
+                path,
+                names,
+                line,
+            } => {
                 let Some(source) = import_source(file, *level, path.as_deref()) else {
-                    return;
+                    return false;
                 };
+                let mut are_found = true;
                 for (name, alias) in names {
-                    self.import_name(file, &source, name, alias.as_ref());
+                    let target = self.import_name(file, &source, name, &step.conditions);
+                    are_found &= target.is_some();
+                    if &**name != "*" {
+                        let name = alias.as_ref().unwrap_or(name).clone();
+                        let target = target.unwrap_or(Target::Other);
+                        self.bind(file, name, Some(target), is_certain);
+                    }
                 }
+                let is_own = *level > 0 && step.conditions.is_empty();
+                if is_own && !are_found && self.lacks_file(&source, path.is_none()) {
+                    self.report_line(file, *line, "imports a module that is not found");
+                }
+                are_found
             }
             Statement::Class(facts) => {
                 let class = self.build_class(file, facts);
                 self.loaded
                     .classes
                     .insert(class.qualified_name.clone(), class.clone());
-                self.bind(file, facts.name.clone(), Binding::Class(class));
+                self.bind(
+                    file,
+                    facts.name.clone(),
+                    Some(Target::Class(class)),
+                    is_certain,
+                );
+                true
             }
             Statement::Alias { name, target } => {
-                let binding = self.lookup(&file.dotted, target).unwrap_or(Binding::Other);
-                self.bind(file, name.clone(), binding);
+                let found = self.lookup(&file.dotted, target);
+                let is_found = found.is_some() || self.is_outside(&file.dotted, target);
+                let is_unclear = !self.is_from_odoo(&file.dotted, target);
+                let found = found.or(is_unclear.then_some(Target::Other));
+                self.bind(file, name.clone(), found, is_certain);
+                is_found
             }
-            Statement::Rebind(name) => self.bind(file, name.clone(), Binding::Other),
+            Statement::Rebind(name) => {
+                self.bind(file, name.clone(), Some(Target::Other), is_certain);
+                true
+            }
             Statement::SetAttribute { owner, name, value } => {
-                if !name.starts_with("_check") {
-                    self.note_patch(file, owner);
-                }
-                if let Some(value) = value {
+                self.note_patch(file, owner, name.as_deref());
+                if let (Some(name), Some(value)) = (name, value) {
                     self.extend_core_module(file, owner, name, value);
                 }
+                true
+            }
+            Statement::DynamicImport { line } => {
+                self.report_line(file, *line, "imports modules by computed names");
+                true
             }
         }
     }
 
-    fn bind(&mut self, file: &FileContext, name: Name, binding: Binding) {
+    /// Gives a name a new meaning; no target is a name that this version of Odoo lacks. In a
+    /// branch that may not run such a name changes nothing, and a class together with anything
+    /// else makes the name unclear.
+    fn bind(&mut self, file: &FileContext, name: Name, target: Option<Target>, is_certain: bool) {
+        let mut target = target;
+        if !is_certain {
+            let is_of_odoo = match &target {
+                Some(Target::Member { module, .. }) => is_odoo(module),
+                other => other.is_none(),
+            };
+            let found = target.clone().and_then(|target| self.resolve(target));
+            if found.is_none() && is_of_odoo {
+                return;
+            }
+            let names = self.namespaces.get(&file.dotted);
+            let known = names.and_then(|names| names.get(&name)).cloned();
+            let known = known.and_then(|known| self.resolve(known));
+            let is_unclear = match (&known, &found) {
+                (Some(Target::Class(_)), _) => known != found,
+                (Some(Target::Other), Some(Target::Class(_))) => true,
+                _ => false,
+            };
+            target = target.filter(|_| !is_unclear);
+        }
         self.namespaces
             .entry(file.dotted.clone())
             .or_default()
-            .insert(name, binding);
+            .insert(name, target.unwrap_or(Target::Other));
     }
 
+    /// What `from source import name` gives; `None` when there is no such name. A star binds
+    /// all names itself.
     fn import_name(
         &mut self,
         file: &FileContext,
         source: &Name,
         name: &Name,
-        alias: Option<&Name>,
-    ) {
+        conditions: &[Condition],
+    ) -> Option<Target> {
         let is_addon = is_addon(source);
         if is_addon {
             self.import_addon(source);
@@ -343,41 +434,74 @@ impl<'l> Loader<'l> {
         if &**name == "*" {
             self.run(source);
             let names = self.namespaces.get(source).cloned().unwrap_or_default();
-            for (name, binding) in names {
+            let is_certain = !conditions.contains(&Condition::Perhaps);
+            for (name, target) in names {
                 if !name.starts_with('_') {
-                    self.bind(file, name, binding);
+                    self.bind(file, name, Some(target), is_certain);
                 }
             }
-            return;
+            return Some(Target::Other);
         }
-        let member = Binding::Member {
+        if is_addon {
+            return self.addon_member(source, name);
+        }
+        let member = Target::Member {
             module: source.clone(),
             name: name.clone(),
         };
-        let binding = if is_addon {
-            self.addon_member(source, name)
-        } else {
-            member
-        };
-        self.bind(file, alias.unwrap_or(name).clone(), binding);
+        let is_tried = |condition: &Condition| matches!(condition, Condition::Trying(_));
+        let may_fail = conditions.iter().any(is_tried) && is_odoo(source);
+        let is_found = !may_fail || self.resolve(member.clone()).is_some();
+        is_found.then_some(member)
     }
 
     /// What `from source import name` gives at this moment. A submodule is run if needed.
-    fn addon_member(&mut self, source: &Name, name: &Name) -> Binding {
+    fn addon_member(&mut self, source: &Name, name: &Name) -> Option<Target> {
         let known = self
             .namespaces
             .get(source)
             .and_then(|names| names.get(name))
             .cloned();
-        known.unwrap_or_else(|| {
-            let child = format!("{source}.{name}");
+        known.or_else(|| {
+            let child = Name::from(format!("{source}.{name}"));
             self.import_addon(&child);
-            if self.namespaces.contains_key(&*child) {
-                Binding::Module(child.into())
-            } else {
-                Binding::Other
-            }
+            self.namespaces
+                .contains_key(&child)
+                .then_some(Target::Module(child))
         })
+    }
+
+    /// Whether an import failed because of a file: the module itself or, for `from . import
+    /// name`, a module in its package. A name may also be made by code that is not followed.
+    fn lacks_file(&self, source: &Name, names_modules: bool) -> bool {
+        names_modules || !self.namespaces.contains_key(source)
+    }
+
+    /// Whether a dotted name starts with something that is not in the sources of Odoo.
+    pub(super) fn is_outside(&self, file: &Name, dotted: &str) -> bool {
+        let first = dotted.split('.').next().unwrap_or(dotted);
+        if !first
+            .chars()
+            .all(|character| character.is_alphanumeric() || character == '_')
+        {
+            return false;
+        }
+        let names = self.namespaces.get(file);
+        match names.and_then(|names| names.get(first)) {
+            None => true,
+            Some(Target::Module(module) | Target::Member { module, .. }) => !is_odoo(module),
+            Some(Target::Class(_) | Target::Other) => false,
+        }
+    }
+
+    /// Whether a dotted name starts with a module or a name of Odoo.
+    fn is_from_odoo(&self, file: &Name, dotted: &str) -> bool {
+        let first = dotted.split('.').next().unwrap_or(dotted);
+        let names = self.namespaces.get(file);
+        match names.and_then(|names| names.get(first)) {
+            Some(Target::Module(module) | Target::Member { module, .. }) => is_odoo(module),
+            _ => false,
+        }
     }
 
     /// `fields.Serialized = Serialized` gives a module of Odoo a new class.
@@ -385,24 +509,32 @@ impl<'l> Loader<'l> {
         let Some(class) = self.class_named(&file.dotted, value) else {
             return;
         };
-        let Some(Binding::Module(module)) = self.lookup(&file.dotted, owner) else {
+        let Some(Target::Module(module)) = self.lookup(&file.dotted, owner) else {
             return;
         };
         if !is_addon(&module) && self.run(&module) {
             self.namespaces
                 .entry(module)
                 .or_default()
-                .insert(name.clone(), Binding::Class(class));
+                .insert(name.clone(), Target::Class(class));
         }
     }
 
-    /// Notes assignments to the functions and classes of Odoo from which models are built.
-    /// Functions named `_check…` only raise errors, so they do not count.
-    fn note_patch(&mut self, file: &FileContext, owner: &str) {
+    /// Notes assignments to classes of addons and to the functions and classes of Odoo from which
+    /// models are built. Its functions named `_check…` only raise errors, so they do not count.
+    fn note_patch(&mut self, file: &FileContext, owner: &str, name: Option<&str>) {
         let Some(module) = &file.module else { return };
         let changes_models = match self.lookup(&file.dotted, owner) {
-            Some(Binding::Module(path)) => &*path == "odoo.orm.model_classes",
-            Some(Binding::Class(class)) => {
+            Some(Target::Module(path)) => {
+                let is_check = name.is_some_and(|name| name.starts_with("_check"));
+                &*path == "odoo.orm.model_classes" && !is_check
+            }
+            Some(Target::Class(class)) if class.module.is_some() => {
+                let changed = self.loaded.changed.entry(module.clone()).or_default();
+                changed.insert(class.qualified_name.clone());
+                false
+            }
+            Some(Target::Class(class)) => {
                 class.module.is_none() && class.is_or_inherits(self.layout.version.base_model())
             }
             _ => false,
@@ -413,6 +545,10 @@ impl<'l> Loader<'l> {
                 .insert(module.clone(), Arc::clone(&file.path));
         }
     }
+}
+
+fn is_odoo(dotted: &str) -> bool {
+    dotted == "odoo" || dotted.starts_with("odoo.")
 }
 
 fn is_addon(dotted: &str) -> bool {
@@ -438,15 +574,10 @@ fn import_source(file: &FileContext, level: u32, path: Option<&str>) -> Option<N
 /// Names of models in the files of a package whose `__init__.py` is broken.
 fn mentioned_in_folder(folder: &Path) -> BTreeSet<Name> {
     let mut found = BTreeSet::new();
-    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
-    for path in entries.map(|entry| entry.path()) {
-        if path.is_dir() {
-            if !path.ends_with("tests") {
-                found.extend(mentioned_in_folder(&path));
-            }
-        } else if path.extension().is_some_and(|extension| extension == "py") {
+    for path in python_files(folder, is_not_imported) {
+        if !path.ends_with("__manifest__.py") && Stamp::of(&path).is_some() {
             let bytes = fs::read(&path).unwrap_or_default();
-            found.extend(mentioned_models(&String::from_utf8_lossy(&bytes)));
+            found.extend(mentioned_models(&String::from_utf8_lossy(&bytes)).unwrap_or_default());
         }
     }
     found

@@ -1,10 +1,10 @@
 //! A fingerprint of files that does not need to read them.
 
 use std::collections::BTreeSet;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::Layout;
+use crate::files::python_files;
 use crate::fingerprint::Digest;
 use crate::snapshot::Stamp;
 use crate::text::Name;
@@ -27,14 +27,7 @@ impl Layout {
 }
 
 fn add_folder(digest: &mut Digest, folder: &Path, skipped: &Path) {
-    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
-    let mut paths: Vec<PathBuf> = entries.map(|entry| entry.path()).collect();
-    paths.sort();
-    for path in paths {
-        if path.extension().is_some_and(|extension| extension == "py") {
-            digest.add((&path, Stamp::of(&path)));
-        } else if path != skipped && path.is_dir() {
-            add_folder(digest, &path, skipped);
-        }
+    for path in python_files(folder, |folder| folder == skipped) {
+        digest.add((&path, Stamp::of(&path)));
     }
 }

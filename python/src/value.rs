@@ -47,10 +47,20 @@ pub(crate) fn to_python<'py>(python: Python<'py>, value: &Value) -> PyResult<Bou
         Value::Tuple(parts) => Ok(PyTuple::new(python, items(parts)?)?.into_any()),
         Value::Dict(pairs) => {
             let dict = PyDict::new(python);
+            let mut is_whole = true;
             for (key, value) in pairs {
-                dict.set_item(to_python(python, key)?, to_python(python, value)?)?;
+                let entry = (to_python(python, key)?, to_python(python, value)?);
+                is_whole &= dict.set_item(entry.0, entry.1).is_ok();
             }
-            Ok(dict.into_any())
+            // Keys that cannot be hashed and equal texts of computed keys do not fit into a dict.
+            let has_all =
+                dict.len() == pairs.len() || pairs.iter().all(|(key, _)| key.is_literal());
+            if is_whole && has_all {
+                Ok(dict.into_any())
+            } else {
+                let text = value.to_string().into();
+                Computed { text }.into_bound_py_any(python)
+            }
         }
         Value::Computed(text) => Computed { text: text.clone() }.into_bound_py_any(python),
     }
@@ -241,6 +251,21 @@ impl Gap {
         self.0.kind()
     }
 
+    #[getter]
+    fn module(&self) -> Option<&str> {
+        self.0.module()
+    }
+
+    #[getter]
+    fn path(&self) -> Option<OsString> {
+        self.0.path().map(Into::into)
+    }
+
+    #[getter]
+    fn line(&self) -> Option<u32> {
+        self.0.line()
+    }
+
     fn __str__(&self) -> String {
         self.0.to_string()
     }
@@ -264,6 +289,21 @@ impl Problem {
     #[getter]
     fn kind(&self) -> &'static str {
         self.0.kind()
+    }
+
+    #[getter]
+    fn module(&self) -> Option<&str> {
+        self.0.module()
+    }
+
+    #[getter]
+    fn path(&self) -> OsString {
+        self.0.path().into()
+    }
+
+    #[getter]
+    fn line(&self) -> Option<u32> {
+        self.0.line()
     }
 
     fn __str__(&self) -> String {

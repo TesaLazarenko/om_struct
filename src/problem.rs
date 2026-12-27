@@ -1,7 +1,7 @@
 //! Findings about the sources themselves.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::project::Unavailability;
 use crate::text::Name;
@@ -39,7 +39,7 @@ pub enum Problem {
         /// Why.
         reason: Unavailability,
     },
-    /// A Python file is broken; what the parser understood is still used.
+    /// A Python file is broken or imports modules that cannot be followed; the rest is still used.
     UnreadableFile {
         /// The file.
         path: PathBuf,
@@ -59,6 +59,40 @@ impl Problem {
             Self::UnreadableManifest { .. } => "UnreadableManifest",
             Self::UnavailableModule { .. } => "UnavailableModule",
             Self::UnreadableFile { .. } => "UnreadableFile",
+        }
+    }
+
+    /// The module that the problem is about.
+    #[must_use]
+    pub fn module(&self) -> Option<&str> {
+        match self {
+            Self::DuplicateModule { name, .. } => Some(name),
+            Self::UnreadableManifest { module, .. } | Self::UnavailableModule { module, .. } => {
+                Some(module)
+            }
+            Self::UnreadableFile { .. } => None,
+        }
+    }
+
+    /// The file or the directory to look at.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::DuplicateModule { ignored, .. } => ignored,
+            Self::UnreadableManifest { path, .. }
+            | Self::UnavailableModule { path, .. }
+            | Self::UnreadableFile { path, .. } => path,
+        }
+    }
+
+    /// The line, counted from 1.
+    #[must_use]
+    pub fn line(&self) -> Option<u32> {
+        match self {
+            Self::UnreadableManifest { line, .. } | Self::UnreadableFile { line, .. } => {
+                Some(*line)
+            }
+            _ => None,
         }
     }
 }

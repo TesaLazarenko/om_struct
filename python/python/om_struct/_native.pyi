@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from os import PathLike
-from typing import TypeAlias, TypeVar, final
+from typing import ClassVar, NoReturn, TypeAlias, TypeVar, final
 
 from ._kinds import Binding, ModelKind, ParameterKind, Status
 from ._value import Value
@@ -36,7 +36,10 @@ __all__ = [
     "UnreadableManifestError",
     "UnsupportedVersionError",
     "View",
+    "__version__",
 ]
+
+__version__: str
 
 _Path: TypeAlias = str | PathLike[str]
 _Default = TypeVar("_Default")
@@ -83,14 +86,22 @@ class Project:
     def fingerprint(self, module: str) -> int:
         """Changes when a Python file of the module, of its dependencies or of Odoo itself does.
 
-        Only names, sizes and times of files are looked at. The value may be stored and compared
-        with the one of another process with the same version of the package.
+        Only names, sizes and times of files are looked at. Manifests count as they were when the
+        project was opened or refreshed. The value has 64 bits without a sign and may be stored
+        and compared with the one of another process with the same version of the package.
         """
 
 @final
 class Snapshot:
-    """The definitions of all modules at one moment."""
+    """The definitions of all modules at one moment.
 
+    Modules and definitions of one snapshot compare equal when they stand for the same thing, and
+    so do models and members of one view. Those of two snapshots or two views never do. Plain
+    data, such as `Signature` or `FieldFacts`, compares by value.
+    """
+
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
     @property
     def version(self) -> str:
         """The version of Odoo: `18.0`."""
@@ -122,6 +133,8 @@ class Snapshot:
 class View:
     """The models that a module sees."""
 
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
     @property
     def snapshot(self) -> Snapshot:
         """The snapshot that the view is made from."""
@@ -145,11 +158,15 @@ class View:
         """Everything that makes some answers unknown."""
 
     def fingerprint(self) -> int:
-        """Changes only when the structure does, not with comments, lines or bodies of methods."""
+        """Changes only when the structure does, not with comments, lines or bodies of methods.
+        The value has 64 bits without a sign."""
 
 @final
 class Lookup:
     """One of three answers to "does it exist"."""
+
+    def __bool__(self) -> NoReturn:
+        """Raises `TypeError`: compare `status`, an answer may be unknown."""
 
     @property
     def status(self) -> Status: ...
@@ -161,6 +178,8 @@ class Lookup:
 class Module:
     """A module of addons."""
 
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
     @property
     def name(self) -> str: ...
     @property
@@ -187,6 +206,8 @@ class Module:
 class Definition:
     """One `class` statement: a part of a model, a Python mixin or a class of the ORM."""
 
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
     @property
     def class_name(self) -> str: ...
     @property
@@ -227,6 +248,8 @@ class Definition:
 class MemberDefinition:
     """One definition of a field, a method or an attribute."""
 
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
     @property
     def name(self) -> str: ...
     @property
@@ -242,6 +265,10 @@ class MemberDefinition:
         """Whether Odoo adds the member itself, so the file does not have it."""
 
     @property
+    def is_computed(self) -> bool:
+        """Whether an attribute gets its value from code, so it may be a field or a method."""
+
+    @property
     def content(self) -> FieldFacts | MethodFacts | None:
         """What the class says; `None` for an attribute that is neither a field nor a method."""
 
@@ -249,6 +276,8 @@ class MemberDefinition:
 class FieldFacts:
     """One field as it is written in a class."""
 
+    def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
     @property
     def kind(self) -> str:
         """The type as Odoo names it: `many2one`."""
@@ -259,12 +288,15 @@ class FieldFacts:
 
     @property
     def has_unpack(self) -> bool:
-        """Whether the call has `*args` or `**kwargs`, so `arguments` may be incomplete."""
+        """Whether the call has `*args` or `**kwargs` or the class of the field sets arguments
+        itself, so `arguments` may be incomplete."""
 
 @final
 class MethodFacts:
     """One method as it is written in a class."""
 
+    def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
     @property
     def binding(self) -> Binding: ...
     @property
@@ -277,6 +309,8 @@ class MethodFacts:
 class Model:
     """A model as a view sees it."""
 
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
     @property
     def name(self) -> str: ...
     @property
@@ -321,6 +355,8 @@ class Model:
 class Field:
     """A field of a model."""
 
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
     @property
     def name(self) -> str: ...
     @property
@@ -344,8 +380,14 @@ class Field:
         related and delegated fields; `default` when nobody passes it."""
 
     @property
+    def arguments(self) -> dict[str, Value]:
+        """All parameters for which `argument` has a value."""
+
+    @property
     def comodel(self) -> str | Computed | None:
-        """The model that a relational field leads to."""
+        """The model that a relational field leads to; `Computed` when code or a path in `related`
+        that is not found decides it. `None` for other fields and also for a relational one when no
+        visible module passes it, see `has_unpack` and `Model.gaps`."""
 
     @property
     def related_field(self) -> Field | None:
@@ -353,12 +395,15 @@ class Field:
 
     @property
     def has_unpack(self) -> bool:
-        """Whether some definition passes `*args` or `**kwargs`."""
+        """Whether some definition passes `*args` or `**kwargs` or uses a class of fields with its
+        own `__init__`, so a parameter that nobody passes by name may still be set."""
 
 @final
 class Method:
     """A method of a model."""
 
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
     @property
     def name(self) -> str: ...
     @property
@@ -379,6 +424,8 @@ class Method:
 class Attribute:
     """An attribute of a model that is neither a field nor a method."""
 
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
     @property
     def name(self) -> str: ...
     @property
@@ -435,9 +482,14 @@ class Computed:
 
 @final
 class Signature:
-    """The parameters of a method as they are written."""
+    """The parameters of a method as they are written.
+
+    Annotations count in a comparison, but `str()` leaves them out: compare the texts to compare
+    only what callers pass.
+    """
 
     def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
     @property
     def parameters(self) -> list[Parameter]:
         """The parameters in order, `self` included."""
@@ -451,6 +503,7 @@ class Parameter:
     """One parameter of a method."""
 
     def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
     @property
     def name(self) -> str:
         """The name without stars."""
@@ -472,9 +525,10 @@ class Decorator:
     """A decorator of a method."""
 
     def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
     @property
     def name(self) -> str:
-        """The dotted name: `api.depends`."""
+        """The name as it is written: `api.depends`, or `depends` after `from … import depends`."""
 
     @property
     def arguments(self) -> list[Argument]:
@@ -485,6 +539,7 @@ class Argument:
     """One argument of a call."""
 
     def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
     @property
     def name(self) -> str | None:
         """The keyword, or the parameter that a positional argument fills, if it is known."""
@@ -497,17 +552,43 @@ class Gap:
     """A reason why an answer may be incomplete. `str()` explains it."""
 
     def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
     @property
     def kind(self) -> str:
         """`UnavailableModule`, `UnreadableFile`, `DynamicModel`, `UnresolvedBase`,
-        `RuntimeMembers`, `PatchedRegistry`, `MissingParent`, `InheritanceConflict`,
-        `AbstractModelField` or `DatabaseField`."""
+        `RuntimeMembers`, `ComputedMember`, `PatchedRegistry`, `MissingParent`,
+        `InheritanceConflict`, `AbstractModelField` or `DatabaseName`."""
+
+    @property
+    def module(self) -> str | None:
+        """The module of `UnavailableModule` and `PatchedRegistry`."""
+
+    @property
+    def path(self) -> str | None:
+        """The file of `UnreadableFile` and `PatchedRegistry`."""
+
+    @property
+    def line(self) -> int | None:
+        """The line of `UnreadableFile`, counted from 1."""
 
 @final
 class Problem:
     """Something wrong with modules or files. `str()` explains it."""
 
     def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
     @property
     def kind(self) -> str:
         """`DuplicateModule`, `UnreadableManifest`, `UnavailableModule` or `UnreadableFile`."""
+
+    @property
+    def module(self) -> str | None:
+        """The module at fault."""
+
+    @property
+    def path(self) -> str:
+        """The file or the directory at fault."""
+
+    @property
+    def line(self) -> int | None:
+        """Counted from 1."""

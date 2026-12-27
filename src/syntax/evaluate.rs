@@ -213,7 +213,8 @@ impl Evaluator<'_, '_> {
     }
 }
 
-fn sum(left: Value, right: Value) -> Option<Value> {
+/// `left + right` of texts, lists and tuples.
+pub(super) fn sum(left: Value, right: Value) -> Option<Value> {
     match (left, right) {
         (Value::Str(left), Value::Str(right)) => Some(Value::Str(format!("{left}{right}").into())),
         (Value::List(left), Value::List(right)) => {

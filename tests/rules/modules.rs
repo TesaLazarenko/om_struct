@@ -201,3 +201,12 @@ fn the_module_of_a_file() {
     );
     assert_eq!(owner("addons"), None);
 }
+
+#[test]
+fn a_version_that_is_only_the_series() {
+    for (version, is_loaded) in [("18.0", true), ("19.0", false)] {
+        let sources =
+            Sources::new(version).manifest("order", &format!("{{'version': '{version}'}}"));
+        assert_eq!(reason(&sources, "order").is_none(), is_loaded);
+    }
+}

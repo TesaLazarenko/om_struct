@@ -14,7 +14,8 @@ use crate::model::Delegation;
 use crate::value::{Argument, Decorator, Location, Signature, arguments, decorators};
 
 /// A module of addons.
-#[pyclass(frozen, module = "om_struct")]
+#[pyclass(frozen, eq, hash, module = "om_struct")]
+#[derive(PartialEq, Eq, Hash)]
 pub(crate) struct Module {
     snapshot: om_struct::Snapshot,
     name: Name,
@@ -80,12 +81,13 @@ impl Module {
 }
 
 /// One `class` statement.
-#[pyclass(frozen, module = "om_struct")]
+#[pyclass(frozen, eq, hash, module = "om_struct")]
+#[derive(PartialEq, Eq, Hash)]
 pub(crate) struct Definition(om_struct::Definition);
 
 impl From<DefinitionRef<'_>> for Definition {
     fn from(definition: DefinitionRef<'_>) -> Self {
-        Self(definition.to_owned())
+        Self(definition.detach())
     }
 }
 
@@ -163,7 +165,8 @@ impl Definition {
 }
 
 /// One definition of a field, a method or an attribute.
-#[pyclass(frozen, module = "om_struct")]
+#[pyclass(frozen, eq, hash, module = "om_struct")]
+#[derive(PartialEq, Eq, Hash)]
 pub(crate) struct MemberDefinition {
     owner: om_struct::Definition,
     name: Name,
@@ -172,7 +175,7 @@ pub(crate) struct MemberDefinition {
 impl From<MemberDefinitionRef<'_>> for MemberDefinition {
     fn from(member: MemberDefinitionRef<'_>) -> Self {
         Self {
-            owner: member.owner().to_owned(),
+            owner: member.owner().detach(),
             name: member.name().into(),
         }
     }
@@ -210,14 +213,18 @@ impl MemberDefinition {
         Ok(self.get()?.is_implicit())
     }
 
+    /// Whether an attribute gets its value from code, so it may be a field or a method.
+    #[getter]
+    fn is_computed(&self) -> PyResult<bool> {
+        Ok(self.get()?.is_computed())
+    }
+
     /// `FieldFacts`, `MethodFacts` or `None` for any other attribute.
     #[getter]
     fn content(&self, python: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         Ok(match self.get()?.content() {
             MemberContent::Field(facts) => Some(FieldFacts(facts.clone()).into_py_any(python)?),
-            MemberContent::Method(facts) => {
-                Some(MethodFacts((**facts).clone()).into_py_any(python)?)
-            }
+            MemberContent::Method(facts) => Some(MethodFacts(facts.clone()).into_py_any(python)?),
             MemberContent::Attribute => None,
         })
     }
@@ -229,8 +236,16 @@ impl MemberDefinition {
 }
 
 /// One field as it is written in a class.
-#[pyclass(frozen, module = "om_struct")]
+#[pyclass(frozen, eq, module = "om_struct")]
 pub(crate) struct FieldFacts(om_struct::FieldFacts);
+
+impl PartialEq for FieldFacts {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.kind() == other.0.kind()
+            && self.0.arguments() == other.0.arguments()
+            && self.0.has_unpack() == other.0.has_unpack()
+    }
+}
 
 #[pymethods]
 impl FieldFacts {
@@ -258,7 +273,8 @@ impl FieldFacts {
 }
 
 /// One method as it is written in a class.
-#[pyclass(frozen, module = "om_struct")]
+#[pyclass(frozen, eq, module = "om_struct")]
+#[derive(PartialEq)]
 pub(crate) struct MethodFacts(om_struct::MethodFacts);
 
 #[pymethods]

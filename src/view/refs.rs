@@ -18,6 +18,7 @@ pub struct ModelRef<'v> {
 
 /// The parent model that gives a field through `_inherits`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Delegation<'v> {
     /// The field that leads to the parent.
     pub field: &'v str,
@@ -53,17 +54,18 @@ impl<'v> ModelRef<'v> {
 
     /// The modules that declare the model rather than extend it.
     pub fn declared_by(&self) -> impl Iterator<Item = ModuleRef<'v>> + use<'v> {
+        let snapshot = &self.view.snapshot;
         let name = &self.model.name;
-        let declares = move |definition: &DefinitionRef<'v>| {
-            matches!(definition.model(), ModelName::Literal(own) if own == name)
-                && definition
-                    .inherit()
-                    .is_none_or(|parents| !parents.contains(&&**name))
-        };
-        self.linearization()
-            .rev()
-            .filter(declares)
-            .filter_map(|definition| definition.module())
+        let own = self.model.linearization.iter().rev().filter(
+            move |class| matches!(&class.model, ModelName::Literal(model) if model == name),
+        );
+        let mut is_known = false;
+        let declaring = own.filter(move |class| {
+            let extends = class.extends_itself().unwrap_or(is_known);
+            is_known = true;
+            !extends
+        });
+        declaring.filter_map(|class| DefinitionRef::new(snapshot, class).module())
     }
 
     /// The classes of the model in the order in which Python looks attributes up: extensions,
@@ -161,19 +163,43 @@ impl<'v> ModelRef<'v> {
         [&self.view.registry.everywhere[..], &self.model.gaps].concat()
     }
 
-    fn definitions(&self, name: &str) -> impl DoubleEndedIterator<Item = MemberDefinitionRef<'v>> {
+    fn definitions<'n>(
+        &self,
+        name: &'n str,
+    ) -> impl DoubleEndedIterator<Item = MemberDefinitionRef<'v>> + use<'v, 'n> {
         self.linearization()
             .filter_map(move |definition| definition.member(name))
+    }
+
+    /// An attribute with this name that may turn out to be a field or a method.
+    fn computed_member(
+        &self,
+        name: &str,
+        passed: &mut Vec<&'v str>,
+    ) -> Option<MemberDefinitionRef<'v>> {
+        let own = self
+            .definitions(name)
+            .find(MemberDefinitionRef::is_computed);
+        own.or_else(|| {
+            let mut parents = self.parents(passed)?.into_iter();
+            parents.find_map(|(_, parent)| parent.computed_member(name, passed))
+        })
     }
 
     fn missing<T>(&self, name: &str) -> Lookup<T> {
         let mut gaps = self.gaps();
         let version = self.view.snapshot.version();
+        if let Some(member) = self.computed_member(name, &mut Vec::new()) {
+            gaps.push(Gap::ComputedMember {
+                class: member.owner().qualified_name().into(),
+                name: name.into(),
+            });
+        }
         if self.model.kind == ModelKind::Abstract && version.is_implicit_field(name) {
             gaps.push(Gap::AbstractModelField { field: name.into() });
         }
         if name.starts_with("x_") {
-            gaps.push(Gap::DatabaseField { name: name.into() });
+            gaps.push(Gap::DatabaseName { name: name.into() });
         }
         if gaps.is_empty() {
             Lookup::Absent
@@ -292,10 +318,7 @@ impl<'v> FieldRef<'v> {
     pub fn definitions(
         &self,
     ) -> impl DoubleEndedIterator<Item = MemberDefinitionRef<'v>> + use<'v> {
-        let name = self.name();
-        self.source
-            .linearization()
-            .filter_map(move |definition| definition.member(name))
+        self.source.definitions(self.name())
     }
 
     /// The parent model of `_inherits` that gives the field; `None` for own fields.
@@ -342,10 +365,7 @@ impl<'v> MethodRef<'v> {
     pub fn definitions(
         &self,
     ) -> impl DoubleEndedIterator<Item = MemberDefinitionRef<'v>> + use<'v> {
-        let name = self.name();
-        self.model
-            .linearization()
-            .filter_map(move |definition| definition.member(name))
+        self.model.definitions(self.name())
     }
 }
 
@@ -354,6 +374,27 @@ impl<'v> MethodRef<'v> {
 pub struct AttributeRef<'v> {
     model: ModelRef<'v>,
     definition: MemberDefinitionRef<'v>,
+}
+
+impl<'v> AttributeRef<'v> {
+    /// The model that has the attribute.
+    #[must_use]
+    pub fn model(&self) -> ModelRef<'v> {
+        self.model
+    }
+
+    /// The name.
+    #[must_use]
+    pub fn name(&self) -> &'v str {
+        self.definition.name()
+    }
+
+    /// All definitions, the one that wins first.
+    pub fn definitions(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = MemberDefinitionRef<'v>> + use<'v> {
+        self.model.definitions(self.name())
+    }
 }
 
 /// Whatever stands under a name in a model.
@@ -374,7 +415,17 @@ impl<'v> MemberRef<'v> {
         match self {
             Self::Field(field) => field.name(),
             Self::Method(method) => method.name(),
-            Self::Attribute(attribute) => attribute.definition.name(),
+            Self::Attribute(attribute) => attribute.name(),
+        }
+    }
+
+    /// The model that has the member.
+    #[must_use]
+    pub fn model(&self) -> ModelRef<'v> {
+        match self {
+            Self::Field(field) => field.model(),
+            Self::Method(method) => method.model(),
+            Self::Attribute(attribute) => attribute.model(),
         }
     }
 
@@ -382,14 +433,12 @@ impl<'v> MemberRef<'v> {
     pub fn definitions(
         &self,
     ) -> impl DoubleEndedIterator<Item = MemberDefinitionRef<'v>> + use<'v> {
-        let (model, name) = match self {
-            Self::Field(field) => (field.source, field.name()),
-            Self::Method(method) => (method.model, method.name()),
-            Self::Attribute(attribute) => (attribute.model, attribute.definition.name()),
+        let model = match self {
+            Self::Field(field) => field.source,
+            Self::Method(method) => method.model,
+            Self::Attribute(attribute) => attribute.model,
         };
-        model
-            .linearization()
-            .filter_map(move |definition| definition.member(name))
+        model.definitions(self.name())
     }
 }
 
@@ -418,7 +467,11 @@ impl fmt::Debug for MethodRef<'_> {
 
 impl fmt::Debug for AttributeRef<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = self.definition.name();
-        write!(formatter, "AttributeRef({}.{name})", self.model.name())
+        write!(
+            formatter,
+            "AttributeRef({}.{})",
+            self.model.name(),
+            self.name()
+        )
     }
 }

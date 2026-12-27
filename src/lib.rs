@@ -8,6 +8,7 @@
 //! module.
 
 mod error;
+mod files;
 mod fingerprint;
 mod gap;
 mod linearize;

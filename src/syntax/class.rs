@@ -2,15 +2,14 @@
 
 use std::sync::Arc;
 
-use ruff_python_ast::visitor::{Visitor, walk_expr};
-use ruff_python_ast::{
-    self as ast, Expr, Stmt, StmtAnnAssign, StmtAssign, StmtClassDef, StmtFunctionDef,
-};
-use ruff_text_size::Ranged;
+use ruff_python_ast::visitor::{Visitor, walk_expr, walk_stmt};
+use ruff_python_ast::{self as ast, Expr, Stmt, StmtClassDef, StmtFunctionDef, StmtTry};
+use ruff_text_size::{Ranged, TextRange};
 use rustc_hash::FxHashMap;
 
 use super::evaluate::{Scope, Source, call_facts, dotted_name, evaluate};
 use super::facts::{ClassFacts, WrittenContent, WrittenMember};
+use super::names::{Names, assigned, branches};
 use crate::member::{Binding, Decorator, MethodFacts, Parameter, ParameterKind, Signature};
 use crate::text::Name;
 use crate::value::Value;
@@ -42,14 +41,18 @@ pub(super) fn class_facts(
         source,
         class_name: class.name.as_str(),
         module_names,
-        names: FxHashMap::default(),
+        names: Names::default(),
+        is_certain: true,
         members: Vec::new(),
+        has_runtime_members: !class.decorator_list.is_empty(),
     };
     body.collect(&class.body);
+    body.collect_from_methods(class);
     let bases = class.arguments.iter().flat_map(|arguments| &arguments.args);
+    let mut names = body.names.into_values();
     let attributes = KEPT_ATTRIBUTES
         .into_iter()
-        .filter_map(|name| body.names.remove_entry(name))
+        .filter_map(|name| names.remove_entry(name))
         .collect();
     ClassFacts {
         name: class.name.as_str().into(),
@@ -57,7 +60,7 @@ pub(super) fn class_facts(
         bases: bases.map(|base| base_name(source, base)).collect(),
         attributes: Arc::new(attributes),
         members: body.members,
-        has_runtime_members: sets_own_members(source, class),
+        has_runtime_members: body.has_runtime_members,
     }
 }
 
@@ -83,107 +86,155 @@ struct ClassBody<'s, 't> {
     source: &'s Source<'t>,
     class_name: &'s str,
     module_names: &'s FxHashMap<Name, Value>,
-    names: FxHashMap<Name, Value>,
+    names: Names,
+    /// False in a branch that may not run.
+    is_certain: bool,
     members: Vec<WrittenMember>,
+    has_runtime_members: bool,
 }
 
 impl ClassBody<'_, '_> {
     fn collect(&mut self, body: &[Stmt]) {
         for statement in body {
+            self.names.note_changes(statement);
             match statement {
                 Stmt::FunctionDef(function) => self.method(function),
-                Stmt::Assign(assignment) => self.assignment(assignment),
-                Stmt::AnnAssign(assignment) => self.annotated_assignment(assignment),
+                Stmt::Assign(assignment) => {
+                    for target in &assignment.targets {
+                        self.assign(target, Some(&assignment.value));
+                    }
+                }
+                Stmt::AnnAssign(assignment) => {
+                    if assignment.value.is_some() {
+                        self.assign(&assignment.target, assignment.value.as_deref());
+                    }
+                }
+                Stmt::AugAssign(assignment) => {
+                    let module = Some(self.module_names);
+                    self.names
+                        .add(self.source, assignment, module, self.is_certain);
+                }
                 Stmt::ClassDef(class) => {
                     self.push(&class.name, class.name.range(), WrittenContent::Attribute);
                 }
+                Stmt::Expr(expression) => self.note_namespace(expression.range()),
                 Stmt::If(branch) => {
-                    self.collect(&branch.body);
-                    for clause in &branch.elif_else_clauses {
-                        self.collect(&clause.body);
+                    for body in branches(self.source, branch) {
+                        self.collect_branch(body);
                     }
                 }
-                Stmt::With(block) => self.collect(&block.body),
-                Stmt::Try(block) => {
-                    self.collect(&block.body);
-                    self.collect(&block.orelse);
-                    self.collect(&block.finalbody);
-                }
-                _ => {}
+                Stmt::Try(block) => self.attempt(block),
+                Stmt::Pass(_) => {}
+                _ => self.has_runtime_members = true,
             }
         }
+    }
+
+    fn collect_branch(&mut self, body: &[Stmt]) {
+        let outer = std::mem::replace(&mut self.is_certain, false);
+        self.collect(body);
+        self.is_certain = outer;
+    }
+
+    fn attempt(&mut self, block: &StmtTry) {
+        self.collect_branch(&block.body);
+        self.collect_branch(&block.orelse);
+        for handler in &block.handlers {
+            if let Some(handler) = handler.as_except_handler() {
+                self.collect_branch(&handler.body);
+            }
+        }
+        self.collect(&block.finalbody);
+    }
+
+    /// `locals()` in a class body adds members with computed names.
+    fn note_namespace(&mut self, range: TextRange) {
+        let text = self.source.slice(range);
+        self.has_runtime_members |= text.contains("locals()") || text.contains("vars()");
     }
 
     fn scope(&self) -> Scope<'_> {
         Scope {
-            body: Some(&self.names),
+            body: Some(self.names.values()),
             module: Some(self.module_names),
         }
     }
 
-    /// Adds a member. A repeated name keeps its first position, as in the dictionary of a class.
-    fn push(&mut self, name: &str, range: ruff_text_size::TextRange, content: WrittenContent) {
-        let name = mangled(self.class_name, name);
-        let member = WrittenMember {
-            name: name.clone(),
+    fn push(&mut self, name: &str, range: TextRange, content: WrittenContent) {
+        self.members.push(WrittenMember {
+            name: mangled(self.class_name, name),
             place: self.source.place(range),
             content,
-        };
-        match self.members.iter_mut().find(|other| other.name == name) {
-            Some(other) => *other = member,
-            None => self.members.push(member),
-        }
+        });
     }
 
-    fn assignment(&mut self, assignment: &StmtAssign) {
-        for target in &assignment.targets {
-            match target {
-                Expr::Name(name) => self.assign(name, &assignment.value),
-                Expr::Tuple(tuple) => {
-                    for name in tuple.elts.iter().filter_map(Expr::as_name_expr) {
-                        self.push(name.id.as_str(), name.range(), WrittenContent::Attribute);
-                    }
-                }
-                _ => {}
-            }
+    fn assign(&mut self, target: &Expr, value: Option<&Expr>) {
+        if target.is_subscript_expr() {
+            self.note_namespace(target.range());
         }
-    }
-
-    fn annotated_assignment(&mut self, assignment: &StmtAnnAssign) {
-        if let (Expr::Name(name), Some(value)) = (&*assignment.target, &assignment.value) {
-            self.assign(name, value);
+        for (target, value) in assigned(target, value) {
+            let name = target.id.as_str();
+            let Some(value) = value else {
+                self.names.forget(name);
+                self.push(name, target.range(), WrittenContent::Computed);
+                continue;
+            };
+            let known = evaluate(self.source, value, self.scope());
+            let content = content_of(self.source, value, &known, self.scope());
+            self.names.set(name, known, self.is_certain);
+            self.push(name, target.range(), content);
         }
-    }
-
-    fn assign(&mut self, target: &ast::ExprName, value: &Expr) {
-        let name = target.id.as_str();
-        let known = evaluate(self.source, value, self.scope());
-        self.names.insert(name.into(), known);
-        let content = content_of(self.source, value, self.scope());
-        self.push(name, target.range(), content);
     }
 
     fn method(&mut self, function: &StmtFunctionDef) {
         let name = function.name.as_str();
-        self.names
-            .insert(name.into(), Value::Computed("def".into()));
+        self.names.forget(name);
         if !is_property_accessor(function) {
             let facts = method_facts(self.source, function);
-            self.push(
-                name,
-                function.name.range(),
-                WrittenContent::Method(facts.into()),
-            );
+            self.push(name, function.name.range(), WrittenContent::Method(facts));
+        }
+    }
+
+    /// Adds what the methods of the class set on the class itself.
+    fn collect_from_methods(&mut self, class: &StmtClassDef) {
+        let text = self.source.slice(class.range());
+        let own = format!("{}.", self.class_name);
+        let marks = ["setattr", "cls.", "type(self).", "__class__.", &own];
+        if !marks.iter().any(|mark| text.contains(mark)) {
+            return;
+        }
+        let mut search = OwnAssignments {
+            source: self.source,
+            class_name: self.class_name,
+            names: Vec::new(),
+            has_computed_names: false,
+        };
+        search.visit_body(&class.body);
+        self.has_runtime_members |= search.has_computed_names;
+        for (name, range) in search.names {
+            let is_new = |other: &WrittenMember| *other.name != *name;
+            if self.members.iter().all(is_new) {
+                self.push(&name, range, WrittenContent::Computed);
+            }
         }
     }
 }
 
-/// What an assigned expression makes of a member.
-pub(super) fn content_of(source: &Source<'_>, value: &Expr, scope: Scope<'_>) -> WrittenContent {
+/// What an assigned expression makes of a member; `known` is its value.
+pub(super) fn content_of(
+    source: &Source<'_>,
+    value: &Expr,
+    known: &Value,
+    scope: Scope<'_>,
+) -> WrittenContent {
     let call = value
         .as_call_expr()
         .and_then(|call| call_facts(source, call, scope));
-    call.map_or(WrittenContent::Attribute, WrittenContent::Call)
+    match (call, known) {
+        (Some(call), _) => WrittenContent::Call(call),
+        (None, Value::Computed(_)) => WrittenContent::Computed,
+        (None, _) => WrittenContent::Attribute,
+    }
 }
 
 /// `@name.setter` and its kin change a property that already exists.
@@ -207,17 +258,14 @@ fn method_facts(source: &Source<'_>, function: &StmtFunctionDef) -> MethodFacts 
         .iter()
         .map(|decorator| decorator_facts(source, &decorator.expression))
         .collect();
-    MethodFacts {
-        binding: binding(&decorators),
-        signature: Signature {
-            parameters: parameters(source, &function.parameters),
-            returns: function
-                .returns
-                .as_deref()
-                .map(|returns| source.expression(returns)),
-        },
-        decorators,
-    }
+    let signature = Signature {
+        parameters: parameters(source, &function.parameters),
+        returns: function
+            .returns
+            .as_deref()
+            .map(|returns| source.expression(returns)),
+    };
+    MethodFacts::new(binding(&decorators), signature, decorators)
 }
 
 fn decorator_facts(source: &Source<'_>, expression: &Expr) -> Decorator {
@@ -241,11 +289,7 @@ fn binding(decorators: &[Decorator]) -> Binding {
             .filter_map(|decorator| match decorator.name.rsplit('.').next()? {
                 "classmethod" => Some(Binding::Class),
                 "staticmethod" => Some(Binding::Static),
-                "property"
-                | "cached_property"
-                | "lazy_property"
-                | "reset_cached_properties"
-                | "classproperty"
+                "property" | "cached_property" | "lazy_property" | "classproperty"
                 | "lazy_classproperty" => Some(Binding::Property),
                 _ => None,
             });
@@ -307,35 +351,48 @@ fn plain_parameter(
     }
 }
 
-/// Whether a method calls `setattr` on the class itself.
-fn sets_own_members(source: &Source<'_>, class: &StmtClassDef) -> bool {
-    if !source.slice(class.range()).contains("setattr") {
-        return false;
-    }
-    let mut search = OwnSetattr {
-        source,
-        class_name: class.name.as_str(),
-        found: false,
-    };
-    search.visit_body(&class.body);
-    search.found
-}
-
-struct OwnSetattr<'s, 't> {
+/// Finds `cls.name = …` and `setattr(cls, name, …)` in methods.
+struct OwnAssignments<'s, 't> {
     source: &'s Source<'t>,
     class_name: &'s str,
-    found: bool,
+    names: Vec<(Name, TextRange)>,
+    has_computed_names: bool,
 }
 
-impl<'a> Visitor<'a> for OwnSetattr<'_, '_> {
+impl OwnAssignments<'_, '_> {
+    fn is_own_class(&self, expression: &Expr) -> bool {
+        let text = self.source.slice(expression.range());
+        matches!(text, "cls" | "type(self)" | "self.__class__") || text == self.class_name
+    }
+}
+
+impl<'a> Visitor<'a> for OwnAssignments<'_, '_> {
+    fn visit_stmt(&mut self, statement: &'a Stmt) {
+        if let Stmt::Assign(assignment) = statement {
+            for target in assignment
+                .targets
+                .iter()
+                .filter_map(Expr::as_attribute_expr)
+            {
+                if self.is_own_class(&target.value) {
+                    let name = target.attr.as_str().into();
+                    self.names.push((name, target.attr.range()));
+                }
+            }
+        }
+        walk_stmt(self, statement);
+    }
+
     fn visit_expr(&mut self, expression: &'a Expr) {
         if let Expr::Call(call) = expression
             && dotted_name(&call.func).as_deref() == Some("setattr")
-            && let Some(target) = call.arguments.args.first()
+            && let [owner, name, ..] = &*call.arguments.args
+            && self.is_own_class(owner)
         {
-            let target = self.source.expression(target);
-            self.found |= matches!(&*target, "cls" | "type(self)" | "self.__class__")
-                || &*target == self.class_name;
+            match name.as_string_literal_expr() {
+                Some(name) => self.names.push((name.value.to_str().into(), name.range())),
+                None => self.has_computed_names = true,
+            }
         }
         walk_expr(self, expression);
     }

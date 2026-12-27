@@ -92,7 +92,7 @@ fn facts(bytes: Vec<u8>) -> FileFacts {
             let breakage = Breakage {
                 line: 1,
                 message: "the file is not UTF-8".into(),
-                mentioned: Some(mentioned_models(&text)),
+                mentioned: mentioned_models(&text),
             };
             FileFacts {
                 breakage: Some(breakage),
@@ -109,7 +109,7 @@ fn unreadable(error: &io::Error) -> FileFacts {
         mentioned: None,
     };
     FileFacts {
-        statements: Vec::new(),
+        steps: Vec::new(),
         breakage: Some(breakage),
     }
 }

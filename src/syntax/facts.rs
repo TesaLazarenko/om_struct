@@ -10,7 +10,7 @@ use crate::value::{Argument, Value};
 /// The facts of one Python file.
 #[derive(Debug, Default)]
 pub(crate) struct FileFacts {
-    pub(crate) statements: Vec<Statement>,
+    pub(crate) steps: Vec<Step>,
     pub(crate) breakage: Option<Breakage>,
 }
 
@@ -25,6 +25,24 @@ pub(crate) struct Breakage {
 
 /// A statement of a module that matters for its classes, in execution order.
 #[derive(Debug)]
+pub(crate) struct Step {
+    /// From the outermost; empty when the statement always runs.
+    pub(crate) conditions: Vec<Condition>,
+    pub(crate) statement: Statement,
+}
+
+/// What holds a statement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Condition {
+    /// In a branch of `if`, `match` or a loop.
+    Perhaps,
+    /// In the body of the `try` with this number.
+    Trying(usize),
+    /// In a handler of the `try` with this number.
+    Failed(usize),
+}
+
+#[derive(Debug)]
 pub(crate) enum Statement {
     /// `import path` or `import path as alias`.
     Import { path: Name, alias: Option<Name> },
@@ -33,6 +51,7 @@ pub(crate) enum Statement {
         level: u32,
         path: Option<Name>,
         names: Vec<(Name, Option<Name>)>,
+        line: u32,
     },
     /// `class …`.
     Class(ClassFacts),
@@ -40,12 +59,15 @@ pub(crate) enum Statement {
     Alias { name: Name, target: Name },
     /// Any other assignment or a function: the name does not stand for a class.
     Rebind(Name),
-    /// `owner.name = …`, with the value when it is a dotted name.
+    /// `owner.name = …` for an owner from another file, with the value when it is a dotted name.
+    /// `setattr` may compute the name.
     SetAttribute {
         owner: Name,
-        name: Name,
+        name: Option<Name>,
         value: Option<Name>,
     },
+    /// Modules are imported by names that code computes.
+    DynamicImport { line: u32 },
 }
 
 /// One `class` statement.
@@ -72,10 +94,12 @@ pub(crate) struct WrittenMember {
 
 #[derive(Clone, Debug)]
 pub(crate) enum WrittenContent {
-    Method(Arc<MethodFacts>),
+    Method(MethodFacts),
     /// A call of a dotted name; whether it is a field is known after imports are resolved.
     Call(CallFacts),
     Attribute,
+    /// Whatever code gives, perhaps a field or a function.
+    Computed,
 }
 
 #[derive(Clone, Debug)]

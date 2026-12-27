@@ -522,6 +522,11 @@ fn arguments_match(case: &Case) {
             if is_own_function(&field, argument, odoo) {
                 continue;
             }
+            let default = odoo.strip_suffix('~');
+            if default.is_some() && ours == Value::None {
+                continue;
+            }
+            let odoo = default.unwrap_or(odoo);
             differences.check(
                 || format!("{argument} of {model_name}.{name}"),
                 &&*ours.to_string(),
@@ -598,20 +603,20 @@ fn locations_match(case: &Case) {
 /// Only computed names of models are not understood in Odoo itself.
 fn gaps_are_only_dynamic_names(case: &Case) {
     let gaps = case.snapshot.view_all().gaps();
-    let others = gaps
-        .iter()
-        .filter(|gap| !matches!(gap, Gap::DynamicModel { .. }));
+    let is_dynamic_import = |path: &PathBuf| path.ends_with("iot_handlers/__init__.py");
+    let others = gaps.iter().filter(|gap| match gap {
+        Gap::DynamicModel { .. } => false,
+        Gap::UnreadableFile { path, .. } => !is_dynamic_import(path),
+        _ => true,
+    });
     let others: Vec<_> = others.map(ToString::to_string).collect();
     println!("{} computed names", gaps.len());
     assert!(others.is_empty(), "{others:?}");
-    let problems = case.snapshot.problems().into_iter().filter(|problem| {
-        !matches!(
-            problem,
-            Problem::UnavailableModule {
-                reason: Unavailability::NotInstallable,
-                ..
-            }
-        )
+    let problems = case.snapshot.problems().into_iter();
+    let problems = problems.filter(|problem| match problem {
+        Problem::UnavailableModule { reason, .. } => *reason != Unavailability::NotInstallable,
+        Problem::UnreadableFile { path, .. } => !is_dynamic_import(path),
+        _ => true,
     });
     assert_eq!(problems.collect::<Vec<_>>(), Vec::new());
 }

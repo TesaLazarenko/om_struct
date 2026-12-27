@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from importlib import metadata
 from pathlib import Path
 
 import pytest
@@ -112,6 +113,9 @@ def test_auto_install(sources: Sources) -> None:
     problem = snapshot.problems[0]
     assert problem.kind == "UnavailableModule"
     assert "always" in str(problem)
+    assert problem.module == "always"
+    assert Path(problem.path).name == "always"
+    assert problem.line is None
 
 
 def test_view(project: Project) -> None:
@@ -195,6 +199,12 @@ def test_field(order: Model) -> None:
     assert kind.argument("copy") is False
     assert kind.argument("size") == [1, 2.5, ("a", None)]
     assert kind.argument("groups") is None
+    arguments = kind.arguments
+    assert arguments["string"] == "Sort"
+    assert "groups" not in arguments
+    assert all(value == kind.argument(name) for name, value in arguments.items())
+    assert kind.definitions[0].content == kind.definitions[0].content
+    assert kind.definitions[0].content != kind.definitions[1].content
     assert kind.argument("groups", 7) == 7
     extra = kind.argument("extra")
     assert isinstance(extra, Computed)
@@ -285,11 +295,73 @@ class Order(Mixin, models.Model):
     assert order is not None
     answer = order.lookup("nope")
     assert answer.status is Status.UNKNOWN
-    (gap,) = answer.gaps
+    file, gap = answer.gaps
+    assert file.kind == "UnreadableFile"
+    assert file.path is not None
+    assert Path(file.path) == sources.root / "odoo/addons/order/models.py"
+    assert file.line == 3
+    assert (gap.path, gap.line, gap.module) == (None, None, None)
     assert gap.kind == "UnresolvedBase"
     assert str(gap) == "the base Mixin of odoo.addons.order.models.Order is not found"
     assert answer.gaps == order.gaps
     assert order.lookup("write").gaps == []
+
+
+def test_equality(project: Project) -> None:
+    snapshot = project.snapshot()
+    view = snapshot.view("extra")
+    first, second = view.model("order"), view.model("order")
+    assert first is not None
+    assert second is not None
+    assert first == second
+    assert len({first, second}) == 1
+    assert first.field("kind") == second.field("kind") != first.field("partner_id")
+    assert first.method("confirm") == second.method("confirm")
+    assert first.member("_other") == second.member("_other")
+    assert first.linearization == second.linearization
+    assert first.fields[0].definitions == second.fields[0].definitions
+    assert set(view.modules) == set(snapshot.modules)
+    assert view.snapshot == snapshot
+    other = snapshot.view("extra")
+    assert other != view
+    assert other.model("order") != first
+
+
+def test_lookup_is_not_a_flag(order: Model) -> None:
+    with pytest.raises(TypeError, match="status"):
+        bool(order.lookup("kind"))
+
+
+def test_computed_values(sources: Sources) -> None:
+    models = """
+from odoo import fields, models
+from somewhere import make
+
+class Order(models.Model):
+    _name = "order"
+
+    states = fields.Char(states={"draft": [("readonly", make())]})
+    clash = fields.Char(states={make(): 1, make(): 2})
+    lists = fields.Char(states={(1, [2]): 1})
+    made = make()
+"""
+    sources.module("order", ["base"], models)
+    order = sources.project().snapshot().view("order").model("order")
+    assert order is not None
+    values = {field.name: field.argument("states") for field in order.fields}
+    states = values["states"]
+    assert isinstance(states, dict)
+    assert list(states) == ["draft"]
+    assert isinstance(values["clash"], Computed)
+    assert isinstance(values["lists"], Computed)
+    assert order.field("made") is None
+    made = order.member("made")
+    assert isinstance(made, Attribute)
+    assert made.definitions[0].is_computed
+
+
+def test_version() -> None:
+    assert om_struct.__version__ == metadata.version("om_struct")
 
 
 def test_errors(sources: Sources, tmp_path: Path) -> None:

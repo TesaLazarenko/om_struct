@@ -1,6 +1,6 @@
 //! When the answer is "unknown" and what stays certain at the same time.
 
-use om_struct::{Lookup, View};
+use om_struct::{Gap, Lookup, View};
 
 use crate::sources::{Sources, answer, model};
 
@@ -358,8 +358,55 @@ fn names_that_belong_to_the_database() {
     let view = Sources::new("18.0").view("base");
     assert_eq!(
         answer(model(&view, "res.partner").field("x_size")),
-        "DatabaseField"
+        "DatabaseName"
     );
-    assert_eq!(answer(view.model("x_model")), "DatabaseField");
+    assert_eq!(answer(view.model("x_model")), "DatabaseName");
     assert_eq!(answer(view.model("y_model")), "absent");
+}
+
+#[test]
+fn an_unknown_base_is_named_once_and_with_its_class() {
+    let view = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "
+from pandas import Frame
+
+class Mixin(Frame):
+    pass
+
+class Other(Mixin):
+    pass
+
+class Order(Other, Mixin, models.Model):
+    _name = 'order'
+",
+        )
+        .view("order");
+    let gaps = model(&view, "order").gaps();
+    let shown: Vec<_> = gaps.iter().map(ToString::to_string).collect();
+    let expected = "the base Frame of odoo.addons.order.models.Mixin is not found";
+    assert_eq!(shown, [expected]);
+}
+
+#[test]
+fn where_the_trouble_is() {
+    let sources = Sources::new("18.0")
+        .module("order", &["base", "missing"], "class Order(\n")
+        .manifest("broken", "{\n'depends': [}");
+    let snapshot = sources.snapshot();
+    let gaps = snapshot.view("order").unwrap().gaps();
+    let modules: Vec<_> = gaps.iter().filter_map(Gap::module).collect();
+    assert_eq!(modules, ["missing"]);
+    let file = gaps.iter().find(|gap| gap.path().is_some()).unwrap();
+    let path = sources.path("addons/order/models.py");
+    assert_eq!((file.path(), file.line()), (Some(&*path), Some(3)));
+    let problems = snapshot.problems();
+    let broken = problems
+        .iter()
+        .find(|problem| problem.module() == Some("broken"));
+    let manifest = sources.path("addons/broken/__manifest__.py");
+    assert_eq!(broken.unwrap().path(), manifest);
+    assert_eq!(broken.unwrap().line(), Some(2));
 }

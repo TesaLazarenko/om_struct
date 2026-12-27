@@ -3,8 +3,8 @@
 use std::fmt::Display;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-/// Collects the parts of a fingerprint. Equal parts give an equal value in every process of the
-/// same build of the library.
+/// Collects the parts of a fingerprint. Equal parts give an equal value in every process that
+/// uses the same version of the library.
 pub(crate) struct Digest(DefaultHasher);
 
 impl Digest {

@@ -8,6 +8,7 @@ use crate::value::Value;
 
 /// A supported version of Odoo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum Version {
     /// 17.0
     V17,
@@ -87,6 +88,9 @@ impl Version {
     /// Whether Odoo of this version accepts a module with such `version` in the manifest.
     pub(crate) fn accepts_module_version(self, version: &str) -> bool {
         let series = self.series();
+        if self.has_new_orm() && version == series {
+            return false;
+        }
         let own = version
             .strip_prefix(series)
             .and_then(|rest| rest.strip_prefix('.'));
@@ -120,19 +124,18 @@ impl Version {
     }
 
     /// The model that a class builds and the models it inherits from, as the metaclass decides.
-    pub(crate) fn model_name(self, class: &WrittenModel<'_>) -> (ModelName, Option<Vec<Name>>) {
+    pub(crate) fn model_name(self, class: &WrittenModel<'_>) -> ModelName {
         let inherit = class.inherit.map_or(Some(Vec::new()), names);
         let single = class
             .inherit
             .and_then(Value::as_str)
             .filter(|name| !name.is_empty());
-        let name = match class.name {
+        match class.name {
             Some(Value::Str(name)) if !name.is_empty() => ModelName::Literal(name.clone()),
             Some(Value::Computed(_)) => ModelName::Dynamic,
             Some(_) if !self.has_new_orm() => ModelName::Dynamic,
             _ => self.default_model_name(class, single, inherit.as_deref()),
-        };
-        (name, inherit)
+        }
     }
 
     fn default_model_name(
@@ -214,6 +217,12 @@ impl Version {
         }
     }
 
+    /// The older name of a parameter that Odoo still accepts and renames.
+    pub(crate) fn old_argument(self, argument: &str) -> Option<&'static str> {
+        let is_renamed = argument == "aggregator" && matches!(self, Self::V18 | Self::V19);
+        is_renamed.then_some("group_operator")
+    }
+
     /// The value of a parameter as `Field._get_attrs` decides: the one that is `written` in the
     /// definitions or the one that Odoo derives from other parameters.
     pub(crate) fn field_argument<'f>(
@@ -250,8 +259,29 @@ impl Version {
                 Some(Value::Bool(false))
             }
             "compute" if self >= Self::V20 && is_related => None,
+            _ if argument.starts_with("sanitize") && self.sanitizes_for_emails(written) => {
+                self.sanitizing_for_emails(argument, written(argument))
+            }
             _ => written(argument).cloned().or(derived.map(Value::Bool)),
         }
+    }
+
+    /// `sanitize='email_outgoing'` stands for several parameters.
+    fn sanitizes_for_emails<'f>(self, written: &impl Fn(&str) -> Option<&'f Value>) -> bool {
+        self >= Self::V18 && written("sanitize").and_then(Value::as_str) == Some("email_outgoing")
+    }
+
+    fn sanitizing_for_emails(self, argument: &str, written: Option<&Value>) -> Option<Value> {
+        let method = if self >= Self::V20 { "html" } else { "xml" };
+        let implied = match argument {
+            "sanitize" => return Some(Value::Bool(true)),
+            "sanitize_output_method" => Some(Value::Str(method.into())),
+            "sanitize_tags" | "sanitize_attributes" | "sanitize_conditional_comments" => {
+                Some(Value::Bool(false))
+            }
+            _ => None,
+        };
+        written.cloned().or(implied)
     }
 
     /// Whether models get this field from Odoo unless they are abstract.
@@ -287,7 +317,7 @@ impl fmt::Display for Version {
 }
 
 /// The names in a list, tuple or single string; `None` when some of them are computed.
-fn names(value: &Value) -> Option<Vec<Name>> {
+pub(crate) fn names(value: &Value) -> Option<Vec<Name>> {
     match value {
         Value::Str(name) if name.is_empty() => Some(Vec::new()),
         Value::Str(name) => Some(vec![name.clone()]),
@@ -302,7 +332,7 @@ fn names(value: &Value) -> Option<Vec<Name>> {
 
 /// `ResPartner` becomes `res.partner`: a dot goes before a capital that follows any character
 /// except an underscore.
-fn dotted_class_name(class_name: &str) -> Name {
+pub(crate) fn dotted_class_name(class_name: &str) -> Name {
     let mut result = String::with_capacity(class_name.len() + 4);
     let mut previous = None;
     for character in class_name.chars() {
@@ -389,10 +419,9 @@ mod tests {
             name: None,
             inherit: Some(&inherit),
         };
-        let (old, _) = Version::V18.model_name(&class);
-        let (new, parents) = Version::V19.model_name(&class);
+        let old = Version::V18.model_name(&class);
+        let new = Version::V19.model_name(&class);
         assert_eq!(old, ModelName::Literal("mail.thread".into()));
         assert_eq!(new, ModelName::Literal("sale.order".into()));
-        assert_eq!(parents, Some(vec!["mail.thread".into()]));
     }
 }

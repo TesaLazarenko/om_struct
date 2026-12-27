@@ -42,11 +42,28 @@ class Order(models.Model):
         self.mapped("partner_id.parent_id.name")
         self.mapped("partner_id.nope")
         self.mapped("nope.name")
+        self.mapped("")
+        self.mapped("total.nope")
+        self.mapped("confirm")
 """
 FOUND = [
     '15: error: "Order" has no attribute "nope"  [attr-defined]',
     "17: error: res.partner has no field nope  [misc]",
     "18: error: sale.order has no field nope  [misc]",
+    "20: error: total of sale.order does not lead to a model  [misc]",
+    "21: error: confirm of sale.order is not a field  [misc]",
+]
+
+
+PACKAGE = ("-p", "odoo.addons.extra")
+
+
+AFTER_RENAMING = [
+    '12: error: "Order" has no attribute "total"  [attr-defined]',
+    "17: error: res.partner has no field nope  [misc]",
+    "18: error: nope of sale.order does not lead to a model  [misc]",
+    "20: error: sale.order has no field total  [misc]",
+    "21: error: confirm of sale.order is not a field  [misc]",
 ]
 
 
@@ -62,15 +79,34 @@ class Checker:
         )
 
     def run(self, *options: str) -> list[str]:
+        """The mistakes that mypy finds."""
+        return self.mistakes("mypy", "--config-file", str(self.config), *options, *PACKAGE)
+
+    def run_daemon(self) -> list[str]:
+        """The same in one process that stays between the runs."""
+        status = ["--status-file", str(self.root / "daemon.json")]
+        options = ["--config-file", str(self.config), *PACKAGE]
+        return self.mistakes("mypy.dmypy", *status, "run", "--", *options)
+
+    def stop_daemon(self) -> None:
+        self.mistakes("mypy.dmypy", "--status-file", str(self.root / "daemon.json"), "stop")
+
+    def mistakes(self, program: str, *arguments: str) -> list[str]:
+        result = self.start(program, self.root, *arguments)
+        assert not result.stderr, result.stderr
+        assert "INTERNAL ERROR" not in result.stdout, result.stdout
+        errors = [line for line in result.stdout.splitlines() if ": error: " in line]
+        return [line.split("models.py:", 1)[1] for line in errors]
+
+    def start(self, program: str, odoo: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
         environment = {
             **os.environ,
-            "OM_STRUCT_ODOO": str(self.root),
+            "OM_STRUCT_ODOO": str(odoo),
             "OM_STRUCT_TRACE": str(self.trace),
         }
         self.trace.write_text("")
-        command = [sys.executable, "-m", "mypy", "--config-file", str(self.config), *options]
-        result = subprocess.run(
-            [*command, "-p", "odoo.addons.extra"],
+        return subprocess.run(
+            [sys.executable, "-m", program, *arguments],
             cwd=self.root,
             env=environment,
             capture_output=True,
@@ -78,10 +114,6 @@ class Checker:
             timeout=120,
             check=False,
         )
-        assert not result.stderr, result.stderr
-        assert "INTERNAL ERROR" not in result.stdout, result.stdout
-        errors = [line for line in result.stdout.splitlines() if ": error: " in line]
-        return [line.split("models.py:", 1)[1] for line in errors]
 
     def has_read_models(self) -> bool:
         return bool(self.trace.read_text())
@@ -106,7 +138,7 @@ def test_silence_when_unknown(checker: Checker, sources: Sources) -> None:
     sources.file(
         "odoo/addons/extra/__manifest__.py", "{'depends': ['sale', 'module_that_is_missing']}"
     )
-    assert checker.run() == FOUND[:1]
+    assert checker.run() == FOUND[3:]
 
 
 def test_cache(checker: Checker, sources: Sources) -> None:
@@ -115,7 +147,81 @@ def test_cache(checker: Checker, sources: Sources) -> None:
     assert checker.run() == FOUND
     assert not checker.has_read_models()
     sources.module("sale", ["base"], SALE.replace("total = ", "nope = "))
-    assert [line.split(": ", 2)[2] for line in checker.run()] == [
-        '"Order" has no attribute "total"  [attr-defined]',
-        "res.partner has no field nope  [misc]",
-    ]
+    assert checker.run() == AFTER_RENAMING
+
+
+def test_daemon(checker: Checker, sources: Sources) -> None:
+    try:
+        assert checker.run_daemon() == FOUND
+        assert checker.run_daemon() == FOUND
+        sources.module("sale", ["base"], SALE.replace("total = ", "nope = "))
+        assert checker.run_daemon() == AFTER_RENAMING
+    finally:
+        checker.stop_daemon()
+
+
+def test_package_without_manifest(checker: Checker, sources: Sources) -> None:
+    sources.file("odoo/addons/library/__init__.py", "SIZE = 1\n")
+    sources.file("odoo/addons/extra/models.py", f"from odoo.addons.library import SIZE\n{EXTRA}")
+    assert len(checker.run()) == len(FOUND)
+
+
+def test_relation_from_a_missing_module(checker: Checker, sources: Sources) -> None:
+    models = """
+from odoo import fields, models
+
+
+class Order(models.Model):
+    _inherit = "sale.order"
+
+    carrier_id = fields.Many2one(readonly=True)
+
+    def check(self) -> None:
+        self.mapped("carrier_id.name")
+"""
+    sources.module("extra", ["sale", "module_that_is_missing"], models)
+    assert checker.run() == []
+
+
+def test_delegated_fields(checker: Checker, sources: Sources) -> None:
+    models = """
+from odoo import fields, models
+
+
+class Manager(models.Model):
+    _name = "manager"
+    _inherits = {"res.partner": "partner_id"}
+
+    partner_id = fields.Many2one("res.partner")
+
+    def check(self) -> None:
+        self.name
+        self.mapped("name")
+        self.mapped("nope")
+"""
+    sources.module("extra", ["base"], models)
+    assert checker.run() == ["14: error: manager has no field nope  [misc]"]
+
+
+def test_wrong_configuration(checker: Checker, tmp_path: Path) -> None:
+    result = checker.start(
+        "mypy", tmp_path / "nope", "--config-file", str(checker.config), *PACKAGE
+    )
+    output = result.stdout + result.stderr
+    assert "check OM_STRUCT_ODOO" in output
+    assert "INTERNAL ERROR" not in output
+    assert "Traceback" not in output
+
+
+def test_view_of_the_checked_file(checker: Checker, sources: Sources) -> None:
+    sources.file(
+        "odoo/addons/extra/models.py",
+        f"""{EXTRA}
+
+from odoo.addons.sale.models import Order as Sale
+
+def weigh(orders: Sale) -> None:
+    orders.mapped("weight")
+""",
+    )
+    assert checker.run() == FOUND

@@ -8,6 +8,7 @@ mod prefetch;
 mod refs;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -25,7 +26,8 @@ use crate::rules::Version;
 use crate::syntax::FileFacts;
 use crate::view::View;
 
-/// The definitions of all modules at one moment. Cloning is cheap.
+/// The definitions of all modules at one moment. Cloning is cheap; a snapshot is equal only to its
+/// clones.
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     data: Arc<SnapshotData>,
@@ -35,6 +37,20 @@ pub struct Snapshot {
 pub(crate) struct SnapshotData {
     pub(crate) layout: Arc<Layout>,
     pub(crate) loaded: Loaded,
+}
+
+impl PartialEq for Snapshot {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+    }
+}
+
+impl Eq for Snapshot {}
+
+impl Hash for Snapshot {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        Arc::as_ptr(&self.data).hash(state);
+    }
 }
 
 impl Snapshot {

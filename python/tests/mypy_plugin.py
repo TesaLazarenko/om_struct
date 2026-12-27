@@ -2,39 +2,70 @@
 
 mypy itself reports `order.nope` once classes of a model stand in the order of Odoo. The plugin
 answers only for names in strings, as in `mapped("partner_id.name")`.
+
+The daemon of mypy checks again only what it knows to depend on a changed file, so it may keep an
+old answer about a name in a string until the file with that string changes. The same holds for
+files that change while mypy starts. A run of mypy without a cache is always right.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Callable
 from functools import cache, cached_property
 from pathlib import Path
 
+from mypy.errors import CompileError
 from mypy.nodes import MypyFile, StrExpr, TypeInfo
 from mypy.options import Options
 from mypy.plugin import ClassDefContext, MethodContext, Plugin, ReportConfigContext
 from mypy.types import Instance, Type
 
-from om_struct import Definition, Project, Snapshot, Status, View
+from om_struct import (
+    Definition,
+    Model,
+    OmStructError,
+    Project,
+    Snapshot,
+    Status,
+    UnknownModuleError,
+    UnreadableManifestError,
+    View,
+)
 
 ADDONS = "odoo.addons."
+RELATIONAL = {"many2one", "one2many", "many2many", "many2one_reference", "reference"}
 
 
 def check_path(view: View, model_name: str, path: str) -> str | None:
     """What is wrong with a path of fields; `None` when nothing is or nobody can tell."""
-    for name in path.split("."):
+    names = path.split(".") if path else []
+    for position, name in enumerate(names, 1):
         model = view.model(model_name)
         if model is None:
             return None
-        if model.lookup(name).status is Status.ABSENT:
-            return f"{model_name} has no field {name}"
         field = model.field(name)
-        if field is None or not isinstance(field.comodel, str):
+        if field is None:
+            return what_is_missing(model, name)
+        if position == len(names):
+            return None
+        if field.kind not in RELATIONAL:
+            return f"{name} of {model_name} does not lead to a model"
+        if not isinstance(field.comodel, str):
             return None
         model_name = field.comodel
     return None
+
+
+def what_is_missing(model: Model, name: str) -> str | None:
+    if model.lookup(name).status is Status.ABSENT:
+        return f"{model.name} has no field {name}"
+    member = model.member(name)
+    if member is None or member.definitions[0].is_computed:
+        return None
+    return f"{name} of {model.name} is not a field"
 
 
 def module_of(dotted: str) -> str | None:
@@ -49,13 +80,22 @@ class Structure:
 
     def __init__(self, cache_directory: Path) -> None:
         self.cache_directory = cache_directory
+        addons = os.environ.get("OM_STRUCT_ADDONS", "")
+        self.project = Project(
+            os.environ.get("OM_STRUCT_ODOO", ""), [path for path in addons.split(":") if path]
+        )
         self.fingerprint = cache(self._fingerprint)
         self.view = cache(self._view)
+        self.read_at = time.time_ns()
 
-    @cached_property
-    def project(self) -> Project:
-        addons = os.environ.get("OM_STRUCT_ADDONS", "")
-        return Project(os.environ["OM_STRUCT_ODOO"], [path for path in addons.split(":") if path])
+    def refresh(self, path: str) -> None:
+        """Forgets everything when the file is newer: the daemon of mypy lives long."""
+        if Path(path).stat().st_mtime_ns > self.read_at:
+            self.read_at = time.time_ns()
+            self.project.refresh()
+            self.__dict__.pop("snapshot", None)
+            self.fingerprint.cache_clear()
+            self.view.cache_clear()
 
     @cached_property
     def snapshot(self) -> Snapshot:
@@ -72,7 +112,10 @@ class Structure:
     def _fingerprint(self, module: str) -> str | None:
         """The fingerprint of the structure; files are read only when some of them changed."""
         path = self.cache_directory / f"{module}.json"
-        files = self.project.fingerprint(module)
+        try:
+            files = self.project.fingerprint(module)
+        except (UnknownModuleError, UnreadableManifestError):
+            return None
         try:
             known_files, structure = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -93,22 +136,29 @@ class Structure:
 
         Classes above it are left out: mypy cannot check two classes that inherit each other.
         """
+        model = self.model_of(qualified_name)
+        classes = model.linearization if model else []
+        names = [item.qualified_name for item in classes]
+        return classes[names.index(qualified_name) :] if qualified_name in names else []
+
+    def model_of(self, qualified_name: str) -> Model | None:
+        """The model that a class builds or extends, as the module of the class sees it."""
         module = module_of(qualified_name)
         definition = self.snapshot.definition_of(qualified_name)
-        if module is None or definition is None or definition.model is None:
-            return []
-        view = self.view(module)
-        model = view.model(definition.model) if view else None
-        names = [item.qualified_name for item in model.linearization] if model else []
-        if model is None or qualified_name not in names:
-            return []
-        return model.linearization[names.index(qualified_name) :]
+        view = self.view(module) if module else None
+        if view is None or definition is None or definition.model is None:
+            return None
+        return view.model(definition.model)
 
 
 class OdooPlugin(Plugin):
     def __init__(self, options: Options) -> None:
         super().__init__(options)
-        self.structure = Structure(Path(options.cache_dir) / "om_struct")
+        try:
+            self.structure = Structure(Path(options.cache_dir) / "om_struct")
+        except OmStructError as error:
+            hint = "check OM_STRUCT_ODOO and OM_STRUCT_ADDONS"
+            raise CompileError([f"om_struct: {error}; {hint}"]) from error
 
     def report_config_data(self, ctx: ReportConfigContext) -> str | None:
         module = module_of(ctx.id)
@@ -116,6 +166,8 @@ class OdooPlugin(Plugin):
 
     def get_additional_deps(self, file: MypyFile) -> list[tuple[int, str, int]]:
         module = module_of(file.fullname)
+        if module:
+            self.structure.refresh(file.path)
         known = self.structure.snapshot.module(module) if module else None
         if known is None:
             return []
@@ -134,6 +186,10 @@ class OdooPlugin(Plugin):
 
     def order_classes(self, ctx: ClassDefContext) -> None:
         info = ctx.cls.info
+        model = self.structure.model_of(info.fullname)
+        if model and (model.gaps or model.inherits):
+            # mypy knows neither the fields of other models nor that a name may exist.
+            info.fallback_to_any = True
         order = [info]
         for definition in self.structure.linearization(info.fullname):
             symbol = ctx.api.lookup_fully_qualified_or_none(definition.qualified_name)
@@ -156,8 +212,10 @@ class OdooPlugin(Plugin):
         argument = ctx.args[0][0] if ctx.args and ctx.args[0] else None
         if isinstance(ctx.type, Instance) and isinstance(argument, StrExpr):
             name = ctx.type.type.fullname
-            definition = self.structure.snapshot.definition_of(name)
-            view = self.structure.view(module_of(name) or "")
+            snapshot = self.structure.snapshot
+            definition = snapshot.definition_of(name)
+            checked = snapshot.module_of(ctx.api.path)
+            view = self.structure.view(checked.name) if checked else None
             if definition and definition.model and view:
                 problem = check_path(view, definition.model, argument.value)
                 if problem:

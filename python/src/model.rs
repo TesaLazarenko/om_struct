@@ -2,7 +2,9 @@
 
 use om_struct::{FieldRef, MemberDefinitionRef, MemberRef, MethodRef, ModelRef, Name, Value};
 use pyo3::IntoPyObjectExt;
+use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 
 use crate::definition::{Definition, MemberDefinition, Module};
 use crate::errors::lost;
@@ -35,6 +37,14 @@ impl Lookup {
     #[getter]
     fn gaps(&self) -> Vec<Gap> {
         gaps(self.gaps.clone())
+    }
+
+    /// Three answers do not fit into a truth value.
+    #[expect(clippy::unused_self, reason = "a method of Python")]
+    fn __bool__(&self) -> PyResult<bool> {
+        Err(PyTypeError::new_err(
+            "compare `status`: an answer may be unknown",
+        ))
     }
 
     fn __repr__(&self, python: Python<'_>) -> PyResult<String> {
@@ -86,7 +96,8 @@ impl Delegation {
 }
 
 /// The models that a module sees.
-#[pyclass(frozen, module = "om_struct")]
+#[pyclass(frozen, eq, hash, module = "om_struct")]
+#[derive(PartialEq, Eq, Hash)]
 pub(crate) struct View(pub(crate) om_struct::View);
 
 #[pymethods]
@@ -141,7 +152,8 @@ impl View {
 }
 
 /// A model as a view sees it.
-#[pyclass(frozen, module = "om_struct")]
+#[pyclass(frozen, eq, hash, module = "om_struct")]
+#[derive(PartialEq, Eq, Hash)]
 pub(crate) struct Model {
     view: om_struct::View,
     name: Name,
@@ -257,7 +269,8 @@ impl Model {
 }
 
 /// A field of a model.
-#[pyclass(frozen, module = "om_struct")]
+#[pyclass(frozen, eq, hash, module = "om_struct")]
+#[derive(PartialEq, Eq, Hash)]
 pub(crate) struct Field {
     model: Model,
     name: Name,
@@ -322,6 +335,16 @@ impl Field {
         }
     }
 
+    /// All parameters that have a value after merging.
+    #[getter]
+    fn arguments<'py>(&self, python: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let arguments = PyDict::new(python);
+        for (name, value) in self.get()?.arguments() {
+            arguments.set_item(&*name, to_python(python, &value)?)?;
+        }
+        Ok(arguments)
+    }
+
     /// The model that a relational field leads to: a name, `Computed` or `None`.
     #[getter]
     fn comodel<'py>(&self, python: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
@@ -349,7 +372,8 @@ impl Field {
 }
 
 /// A method of a model.
-#[pyclass(frozen, module = "om_struct")]
+#[pyclass(frozen, eq, hash, module = "om_struct")]
+#[derive(PartialEq, Eq, Hash)]
 pub(crate) struct Method {
     model: Model,
     name: Name,
@@ -405,7 +429,8 @@ impl Method {
 }
 
 /// An attribute of a model that is neither a field nor a method.
-#[pyclass(frozen, module = "om_struct")]
+#[pyclass(frozen, eq, hash, module = "om_struct")]
+#[derive(PartialEq, Eq, Hash)]
 pub(crate) struct Attribute {
     model: Model,
     name: Name,

@@ -76,7 +76,7 @@ impl<'v> DefinitionRef<'v> {
 
     /// The same class without a borrow, for places that cannot hold a lifetime.
     #[must_use]
-    pub fn to_owned(&self) -> Definition {
+    pub fn detach(&self) -> Definition {
         Definition {
             snapshot: self.snapshot.clone(),
             class: self.class.clone(),
@@ -154,7 +154,7 @@ impl<'v> DefinitionRef<'v> {
 }
 
 /// A class together with the snapshot that holds it.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Definition {
     snapshot: Snapshot,
     class: ClassHandle,
@@ -204,6 +204,12 @@ impl<'v> MemberDefinitionRef<'v> {
     #[must_use]
     pub fn is_implicit(&self) -> bool {
         self.member.is_implicit
+    }
+
+    /// Whether an attribute gets its value from code, so it may be a field or a method.
+    #[must_use]
+    pub fn is_computed(&self) -> bool {
+        self.member.is_computed
     }
 
     /// What the definition is.

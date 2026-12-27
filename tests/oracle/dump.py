@@ -46,6 +46,18 @@ FACTS = (
     "groups",
     "copy",
 )
+# `~` after such a value means that it is the default of the class of the field.
+WITH_DEFAULTS = (
+    "aggregator",
+    "group_operator",
+    "sanitize",
+    "sanitize_attributes",
+    "strip_style",
+    "currency_field",
+    "size",
+    "trim",
+    "tracking",
+)
 
 
 class FakeModule(unittest.mock.MagicMock):
@@ -371,6 +383,7 @@ def write_fields(odoo: Odoo, output: Path) -> None:
     for name, model in registry.items():
         for field_name, field in model._fields.items():
             facts = [f"{fact}={plain(getattr(field, fact, None))}" for fact in FACTS]
+            facts += [f"{fact}={with_default(field, fact)}" for fact in WITH_DEFAULTS]
             facts.append(f"selection={plain(getattr(last_field(field), 'selection', None))}")
             lines.append("\t".join([name, field_name, field.type, *facts]))
     (output / "fields.tsv").write_text("".join(f"{line}\n" for line in sorted(lines)))
@@ -382,6 +395,12 @@ def last_field(field: Any) -> Any:
     while getattr(field, "related_field", None):
         field = field.related_field
     return field
+
+
+def with_default(field: Any, fact: str) -> str:
+    value = getattr(field, fact, None)
+    default = getattr(type(last_field(field)), fact, None)
+    return f"{plain(value)}~" if value == default else plain(value)
 
 
 def plain(value: Any) -> str:

@@ -5,6 +5,7 @@ mod evaluate;
 mod facts;
 mod manifest;
 mod module;
+mod names;
 
 use std::collections::BTreeSet;
 
@@ -15,10 +16,11 @@ use ruff_text_size::Ranged;
 use self::evaluate::Source;
 pub use self::facts::AutoInstall;
 pub(crate) use self::facts::{
-    Breakage, CallFacts, ClassFacts, FileFacts, ManifestFacts, Statement, SyntaxProblem,
-    WrittenContent,
+    Breakage, CallFacts, ClassFacts, Condition, FileFacts, ManifestFacts, Statement, Step,
+    SyntaxProblem, WrittenContent,
 };
 pub(crate) use self::manifest::{parse_manifest, parse_series};
+use crate::rules::dotted_class_name;
 use crate::text::Name;
 
 /// Reads a Python file. A broken file still gives the part that the parser understood.
@@ -26,11 +28,11 @@ pub(crate) fn parse_file(text: &str) -> FileFacts {
     let module = parsed(text);
     let source = Source::new(text);
     FileFacts {
-        statements: module::statements(&source, module.suite()),
+        steps: module::steps(&source, module.suite()),
         breakage: first_error(&module, &source).map(|problem| Breakage {
             line: problem.line,
             message: problem.message,
-            mentioned: Some(mentioned_models(text)),
+            mentioned: mentioned_models(text),
         }),
     }
 }
@@ -51,20 +53,22 @@ fn first_error(module: &Parsed<ModModule>, source: &Source<'_>) -> Option<Syntax
     })
 }
 
-/// Quoted strings that look like names of models. `base` counts only where a class names it,
-/// because every model inherits from it.
-pub(crate) fn mentioned_models(text: &str) -> BTreeSet<Name> {
+/// Names that a broken file may give to models: quoted strings and names of classes. `None` when
+/// the text is not in an encoding that shows them.
+pub(crate) fn mentioned_models(text: &str) -> Option<BTreeSet<Name>> {
+    if text.contains('\0') {
+        return None;
+    }
     let mut found = BTreeSet::new();
     for line in text.lines() {
-        let names_model = line.contains("_inherit") || line.contains("_name");
         let quoted = line.split(['\'', '"']).skip(1);
-        found.extend(
-            quoted
-                .filter(|part| is_model_name(part) && (*part != "base" || names_model))
-                .map(Name::from),
-        );
+        found.extend(quoted.filter(|part| is_model_name(part)).map(Name::from));
+        if let Some(rest) = line.trim_start().strip_prefix("class ") {
+            let name = rest.split(['(', ':']).next().unwrap_or(rest).trim();
+            found.extend([name.into(), dotted_class_name(name)]);
+        }
     }
-    found
+    Some(found)
 }
 
 fn is_model_name(text: &str) -> bool {

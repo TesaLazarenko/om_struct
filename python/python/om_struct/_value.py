@@ -15,4 +15,5 @@ Value: TypeAlias = Union[
     "tuple[Value, ...]",
     "dict[Value, Value]",
 ]
-"""A literal of Python; its parts that need running code are `Computed`."""
+"""A literal of Python. Parts that need running code are `Computed`, and so are bytes, sets and
+integers that do not fit into 64 bits."""

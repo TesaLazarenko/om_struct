@@ -37,6 +37,7 @@ pub enum ParameterKind {
 
 /// One parameter of a method.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Parameter {
     /// The name without stars.
     pub name: Name,
@@ -115,6 +116,7 @@ impl fmt::Display for Parameter {
 
 /// A decorator of a method.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Decorator {
     /// The dotted name, for example `api.depends`.
     pub name: Name,
@@ -122,40 +124,51 @@ pub struct Decorator {
     pub arguments: Vec<Argument>,
 }
 
-/// A `def` in a class body.
+/// A `def` in a class body. Cloning is cheap.
 #[derive(Clone, Debug, PartialEq)]
-pub struct MethodFacts {
-    pub(crate) binding: Binding,
-    pub(crate) signature: Signature,
-    pub(crate) decorators: Vec<Decorator>,
+pub struct MethodFacts(Arc<Method>);
+
+#[derive(Debug, PartialEq)]
+struct Method {
+    binding: Binding,
+    signature: Signature,
+    decorators: Vec<Decorator>,
 }
 
 impl MethodFacts {
+    pub(crate) fn new(binding: Binding, signature: Signature, decorators: Vec<Decorator>) -> Self {
+        Self(Arc::new(Method {
+            binding,
+            signature,
+            decorators,
+        }))
+    }
+
     /// How the method is bound.
     #[must_use]
     pub fn binding(&self) -> Binding {
-        self.binding
+        self.0.binding
     }
 
     /// The parameters as written. A decorator may change what callers really pass.
     #[must_use]
     pub fn signature(&self) -> &Signature {
-        &self.signature
+        &self.0.signature
     }
 
     /// The decorators, the outermost first.
     #[must_use]
     pub fn decorators(&self) -> &[Decorator] {
-        &self.decorators
+        &self.0.decorators
     }
 }
 
-/// One field written in a class: `name = fields.Char(...)`.
+/// One field written in a class: `name = fields.Char(...)`. Cloning is cheap.
 #[derive(Clone, Debug)]
 pub struct FieldFacts {
     pub(crate) class: ClassHandle,
     pub(crate) kind: Name,
-    pub(crate) arguments: Vec<Argument>,
+    pub(crate) arguments: Arc<[Argument]>,
     pub(crate) has_unpack: bool,
 }
 
@@ -172,7 +185,8 @@ impl FieldFacts {
         &self.arguments
     }
 
-    /// Whether the call has `*args` or `**kwargs`, so `arguments` may be incomplete.
+    /// Whether the call has `*args` or `**kwargs` or the class of the field sets arguments itself,
+    /// so `arguments` may be incomplete.
     #[must_use]
     pub fn has_unpack(&self) -> bool {
         self.has_unpack
@@ -192,7 +206,7 @@ pub enum MemberContent {
     /// A field of a model.
     Field(FieldFacts),
     /// A `def`.
-    Method(Arc<MethodFacts>),
+    Method(MethodFacts),
     /// Any other assignment, also of a function: `_other = _method`.
     Attribute,
 }

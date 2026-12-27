@@ -23,7 +23,7 @@ impl Project {
 #[pymethods]
 impl Project {
     #[new]
-    #[pyo3(signature = (odoo, addons=Vec::new()))]
+    #[pyo3(signature = (odoo, addons=Vec::new()), text_signature = "(odoo, addons=())")]
     fn new(python: Python<'_>, odoo: PathBuf, addons: Vec<PathBuf>) -> PyResult<Self> {
         let project = python.detach(|| om_struct::Project::open(odoo, addons));
         let project = project.map_err(|error| to_python(&error))?;
@@ -65,7 +65,8 @@ impl Project {
 }
 
 /// The definitions of all modules at one moment.
-#[pyclass(frozen, module = "om_struct")]
+#[pyclass(frozen, eq, hash, module = "om_struct")]
+#[derive(PartialEq, Eq, Hash)]
 pub(crate) struct Snapshot(pub(crate) om_struct::Snapshot);
 
 #[pymethods]

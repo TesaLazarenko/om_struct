@@ -1,7 +1,7 @@
 //! Reasons why an answer may be incomplete.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::project::Unavailability;
 use crate::text::Name;
@@ -38,7 +38,7 @@ pub enum Gap {
         /// Why it is not loaded.
         reason: Unavailability,
     },
-    /// A file is broken.
+    /// A file is broken or imports modules that cannot be followed.
     UnreadableFile {
         /// The file.
         path: PathBuf,
@@ -59,10 +59,17 @@ pub enum Gap {
         /// The base as it is written.
         base: Name,
     },
-    /// Code adds members with computed names to a class.
+    /// Code adds members to a class, also from another file.
     RuntimeMembers {
         /// The dotted name of the class.
         class: Name,
+    },
+    /// The name is an attribute that gets its value from code: a field or a method perhaps.
+    ComputedMember {
+        /// The dotted name of the class.
+        class: Name,
+        /// The name.
+        name: Name,
     },
     /// A module replaces the functions of Odoo that build models.
     PatchedRegistry {
@@ -89,7 +96,7 @@ pub enum Gap {
         field: Name,
     },
     /// The name belongs to fields and models created in the database.
-    DatabaseField {
+    DatabaseName {
         /// The name.
         name: Name,
     },
@@ -120,6 +127,9 @@ impl fmt::Display for Gap {
             Self::RuntimeMembers { class } => {
                 write!(formatter, "code adds members to {class} at run time")
             }
+            Self::ComputedMember { class, name } => {
+                write!(formatter, "code computes what {name} of {class} is")
+            }
             Self::PatchedRegistry { module, path } => {
                 write!(
                     formatter,
@@ -139,7 +149,7 @@ impl fmt::Display for Gap {
             Self::AbstractModelField { field } => {
                 write!(formatter, "{field} exists only in models with a table")
             }
-            Self::DatabaseField { name } => {
+            Self::DatabaseName { name } => {
                 write!(formatter, "{name} may be created in the database")
             }
         }
@@ -156,11 +166,41 @@ impl Gap {
             Self::DynamicModel { .. } => "DynamicModel",
             Self::UnresolvedBase { .. } => "UnresolvedBase",
             Self::RuntimeMembers { .. } => "RuntimeMembers",
+            Self::ComputedMember { .. } => "ComputedMember",
             Self::PatchedRegistry { .. } => "PatchedRegistry",
             Self::MissingParent { .. } => "MissingParent",
             Self::InheritanceConflict { .. } => "InheritanceConflict",
             Self::AbstractModelField { .. } => "AbstractModelField",
-            Self::DatabaseField { .. } => "DatabaseField",
+            Self::DatabaseName { .. } => "DatabaseName",
+        }
+    }
+
+    /// The module at fault.
+    #[must_use]
+    pub fn module(&self) -> Option<&str> {
+        match self {
+            Self::UnavailableModule { module, .. } | Self::PatchedRegistry { module, .. } => {
+                Some(module)
+            }
+            _ => None,
+        }
+    }
+
+    /// The file at fault.
+    #[must_use]
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            Self::UnreadableFile { path, .. } | Self::PatchedRegistry { path, .. } => Some(path),
+            _ => None,
+        }
+    }
+
+    /// The line at fault, counted from 1.
+    #[must_use]
+    pub fn line(&self) -> Option<u32> {
+        match self {
+            Self::UnreadableFile { line, .. } => Some(*line),
+            _ => None,
         }
     }
 }

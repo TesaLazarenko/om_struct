@@ -140,7 +140,7 @@ class Partner(models.Model):
     assert_eq!(argument(order, "partner_id", "store"), "False");
     assert_eq!(argument(order, "partner_id", "required"), "False");
     assert_eq!(argument(order, "partner_name", "help"), "'Full name'");
-    assert_eq!(argument(order, "looped", "comodel_name"), "-");
+    assert_eq!(argument(order, "looped", "comodel_name"), "'looped'");
     let user = model(&view, "user");
     assert_eq!(argument(user, "name", "related"), "'partner_id.name'");
     assert_eq!(argument(user, "name", "help"), "'Full name'");
@@ -218,4 +218,194 @@ class Order(models.Model):
     let has_unpack = |name| order.field(name).found().unwrap().has_unpack();
     assert!(!has_unpack("known"));
     assert!(has_unpack("unknown"));
+}
+
+#[test]
+fn parameters_that_classes_of_fields_do_not_know() {
+    let view = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "
+class Tracked(models.AbstractModel):
+    _name = 'tracked'
+
+    def _valid_field_parameter(self, field, name):
+        return name == 'tracking'
+
+class Order(models.Model):
+    _name = 'order'
+    _inherit = 'tracked'
+
+    size = fields.Integer(tracking=5)
+    own = fields.Integer(related='size')
+    twice = fields.Integer(related='own')
+
+class Line(models.Model):
+    _name = 'line'
+
+    order_id = fields.Many2one('order')
+    size = fields.Integer(related='order_id.size')
+
+class Base(models.AbstractModel):
+    _inherit = 'base'
+
+    def _valid_field_parameter(self, field, name):
+        return self._abstract
+
+class Mixin(models.AbstractModel):
+    _name = 'mixin'
+
+    note = fields.Char(tracking=True)
+
+class Page(models.Model):
+    _name = 'page'
+    _inherit = 'mixin'
+
+    page_id = fields.Many2one('page')
+    copied = fields.Char(related='page_id.note')
+",
+        )
+        .view("order");
+    let copied = model(&view, "page").field("copied").found().unwrap();
+    assert_eq!(
+        copied.argument("tracking"),
+        Some(Value::Computed("True".into()))
+    );
+    let order = model(&view, "order");
+    assert_eq!(argument(order, "own", "tracking"), "5");
+    assert_eq!(argument(order, "twice", "tracking"), "-");
+    let size = model(&view, "line").field("size").found().unwrap();
+    assert_eq!(size.argument("tracking"), Some(Value::Computed("5".into())));
+}
+
+#[test]
+fn old_names_and_short_forms_of_parameters() {
+    let text = "
+class Order(models.Model):
+    _name = 'order'
+
+    size = fields.Integer(aggregator='max')
+    rate = fields.Integer(group_operator='max')
+    note = fields.Html(sanitize='email_outgoing', sanitize_tags=True)
+
+class Extension(models.Model):
+    _inherit = 'order'
+
+    size = fields.Integer(group_operator='min')
+    rate = fields.Integer(aggregator='sum')
+";
+    for (version, size, rate) in [("18.0", "'min'", "'max'"), ("20.0", "'max'", "'sum'")] {
+        let view = Sources::new(version)
+            .module("order", &["base"], text)
+            .view("order");
+        let order = model(&view, "order");
+        assert_eq!(argument(order, "size", "aggregator"), size);
+        assert_eq!(argument(order, "rate", "aggregator"), rate);
+        assert_eq!(argument(order, "note", "sanitize"), "True");
+        assert_eq!(argument(order, "note", "sanitize_tags"), "True");
+        assert_eq!(argument(order, "note", "sanitize_attributes"), "False");
+    }
+}
+
+#[test]
+fn a_class_of_fields_with_its_own_defaults() {
+    let view = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "
+class Price(fields.Integer):
+    def __init__(self, string='Price', **kwargs):
+        kwargs.setdefault('copy', False)
+        super().__init__(string=string, **kwargs)
+
+class Order(models.Model):
+    _name = 'order'
+
+    price = Price('Total', readonly=True)
+",
+        )
+        .view("order");
+    let order = model(&view, "order");
+    let price = order.field("price").found().unwrap();
+    assert!(price.has_unpack());
+    assert_eq!(price.argument("copy"), None);
+    assert_eq!(argument(order, "price", "string"), "'Total'");
+    assert_eq!(argument(order, "price", "readonly"), "True");
+}
+
+#[test]
+fn all_parameters_at_once() {
+    let view = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "
+class Order(models.Model):
+    _name = 'order'
+
+    size = fields.Integer('Size', help='How big')
+    copied = fields.Integer(related='size')
+",
+        )
+        .view("order");
+    let order = model(&view, "order");
+    let arguments = order.field("copied").found().unwrap().arguments();
+    let shown: Vec<_> = arguments
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    let expected = [
+        "company_dependent=False",
+        "copy=False",
+        "help='How big'",
+        "readonly=True",
+        "related='size'",
+        "required=False",
+        "store=False",
+        "string='Size'",
+    ];
+    assert_eq!(shown, expected);
+}
+
+#[test]
+fn long_chains_of_related_fields_end() {
+    let link = |step| {
+        let previous = step - 1;
+        format!("    f{step} = fields.Many2one(related='f{previous}.f{previous}')")
+    };
+    let links = (1..40).map(link).collect::<Vec<_>>().join("\n");
+    let text = format!(
+        "class Order(models.Model):\n    _name = 'order'\n    f0 = fields.Many2one('order')\n{links}"
+    );
+    let view = Sources::new("18.0")
+        .module("order", &["base"], &text)
+        .view("order");
+    let order = model(&view, "order");
+    assert_eq!(argument(order, "f3", "comodel_name"), "'order'");
+    let last = order.field("f39").found().unwrap().comodel();
+    assert!(matches!(last, Some(Value::Computed(_))));
+}
+
+#[test]
+fn all_arguments_include_those_that_others_imply() {
+    let view = Sources::new("19.0")
+        .module(
+            "order",
+            &["base"],
+            "
+class Order(models.Model):
+    _name = 'order'
+    body = fields.Html(sanitize='email_outgoing')
+",
+        )
+        .view("order");
+    let order = model(&view, "order");
+    let body = order.field("body").found().unwrap();
+    let all = body.arguments();
+    for name in ["sanitize_tags", "sanitize_output_method"] {
+        assert!(body.argument(name).is_some());
+        assert_eq!(all.get(name).cloned(), body.argument(name));
+    }
 }

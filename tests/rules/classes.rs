@@ -331,3 +331,50 @@ class Child(Order):
     let expected = ["child.Child", "order.Order", "base.Base"];
     assert_eq!(classes(model(&view, "child")), expected);
 }
+
+#[test]
+fn a_base_without_registration_gives_its_parents() {
+    for version in ["18.0", "20.0"] {
+        let view = Sources::new(version)
+            .module(
+                "order",
+                &["base"],
+                "
+class Shared(models.Model):
+    _register = False
+    _inherit = 'res.partner'
+
+class Real(Shared):
+    _name = 'real'
+
+class Mixin:
+    _inherits = {'res.users': 'user_id'}
+
+class Delegating(Mixin, models.Model):
+    _name = 'delegating'
+",
+            )
+            .view("order");
+        assert_eq!(answer(model(&view, "real").field("name")), "found");
+        assert_eq!(answer(model(&view, "delegating").field("login")), "found");
+    }
+}
+
+#[test]
+fn who_declares_a_model_with_computed_parents() {
+    let snapshot = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "
+class Partner(models.Model):
+    _name = 'res.partner'
+    _inherit = parents()
+",
+        )
+        .snapshot();
+    let view = snapshot.view("order").unwrap();
+    let declared = model(&view, "res.partner").declared_by();
+    let names: Vec<_> = declared.map(|module| module.name()).collect();
+    assert_eq!(names, ["base"]);
+}

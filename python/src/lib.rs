@@ -14,6 +14,10 @@ mod value;
 #[pyo3::pymodule]
 mod _native {
     #[pymodule_export]
+    #[expect(non_upper_case_globals, reason = "a name of Python")]
+    const __version__: &str = env!("CARGO_PKG_VERSION");
+
+    #[pymodule_export]
     use crate::definition::{Definition, FieldFacts, MemberDefinition, MethodFacts, Module};
     #[pymodule_export]
     use crate::errors::{

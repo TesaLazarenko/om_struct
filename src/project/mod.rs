@@ -74,10 +74,10 @@ impl Project {
     {
         let addons: Vec<_> = addons
             .into_iter()
-            .map(|path| path.as_ref().to_owned())
+            .map(|path| absolute(path.as_ref()))
             .collect();
         let caches = Caches::default();
-        let layout = Layout::read(odoo.as_ref(), &addons, &caches.manifests)?;
+        let layout = Layout::read(&absolute(odoo.as_ref()), &addons, &caches.manifests)?;
         Ok(Self {
             addons,
             layout: Arc::new(layout),
@@ -225,6 +225,11 @@ fn roots(odoo: &Path, addons: &[PathBuf]) -> Vec<PathBuf> {
     candidates
 }
 
+/// The path from the root, so that a change of the current directory does not matter.
+fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
+}
+
 pub(crate) fn real_path(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
 }
@@ -249,6 +254,8 @@ impl Scan<'_> {
         for entry in entries {
             names.extend(entry.map_err(unreadable)?.file_name().into_string());
         }
+        // Python cannot import a package with a dot in its name.
+        names.retain(|name| !name.contains('.'));
         names.sort();
         for name in names {
             self.module(root, name.into());

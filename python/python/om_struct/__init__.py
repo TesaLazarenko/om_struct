@@ -30,6 +30,7 @@ from ._native import (
     UnreadableManifestError,
     UnsupportedVersionError,
     View,
+    __version__,
 )
 from ._value import Value
 
@@ -67,4 +68,5 @@ __all__ = [
     "UnsupportedVersionError",
     "Value",
     "View",
+    "__version__",
 ]

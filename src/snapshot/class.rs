@@ -37,8 +37,10 @@ pub(crate) struct Class {
     pub(crate) place: Place,
     /// The Python classes it inherits from in the order of attribute lookup, without itself.
     pub(crate) ancestry: Vec<ClassHandle>,
-    /// Bases that were not found, also those of the ancestors.
+    /// Its own bases that were not found.
     pub(crate) unresolved: Vec<Name>,
+    /// Whether a base that was not found may be a model.
+    pub(crate) may_be_model: bool,
     pub(crate) has_conflict: bool,
     pub(crate) has_runtime_members: bool,
     pub(crate) attributes: Arc<BTreeMap<Name, Value>>,
@@ -56,6 +58,8 @@ pub(crate) struct Member {
     pub(crate) name: Name,
     pub(crate) place: Place,
     pub(crate) is_implicit: bool,
+    /// Whether an attribute gets its value from code, so it may be a field or a method.
+    pub(crate) is_computed: bool,
     pub(crate) content: MemberContent,
 }
 
@@ -88,6 +92,15 @@ impl Members {
 }
 
 impl Class {
+    /// Whether the class extends its model rather than declares it, as far as `_inherit` tells;
+    /// `None` when that is computed.
+    pub(crate) fn extends_itself(&self) -> Option<bool> {
+        let ModelName::Literal(name) = &self.model else {
+            return None;
+        };
+        Some(self.inherit.as_ref()?.contains(name))
+    }
+
     /// The value of an attribute as `getattr` on the class would find it.
     pub(crate) fn attribute(&self, name: &str) -> Option<&Value> {
         let own = self.attributes.get(name);

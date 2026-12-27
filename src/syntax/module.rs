@@ -1,92 +1,139 @@
 //! Statements of a module.
 
-use ruff_python_ast::{Expr, ExprCall, Stmt, StmtAssign, StmtIf, StmtImport, StmtImportFrom};
-use ruff_text_size::Ranged;
+use ruff_python_ast::{
+    Expr, ExprAttribute, ExprCall, Stmt, StmtAssign, StmtImport, StmtImportFrom, StmtTry,
+};
+use ruff_text_size::{Ranged, TextRange};
 use rustc_hash::FxHashMap;
 
 use super::class::{class_facts, content_of};
 use super::evaluate::{Scope, Source, dotted_name, evaluate};
-use super::facts::{ClassFacts, Statement, WrittenContent, WrittenMember};
+use super::facts::{ClassFacts, Condition, Statement, Step, WrittenContent, WrittenMember};
+use super::names::{Names, assigned, branches};
 use crate::text::Name;
-use crate::value::Value;
 
-pub(super) fn statements(source: &Source<'_>, body: &[Stmt]) -> Vec<Statement> {
+pub(super) fn steps(source: &Source<'_>, body: &[Stmt]) -> Vec<Step> {
     let mut module = ModuleBody {
         source,
-        names: FxHashMap::default(),
+        names: Names::default(),
         contents: FxHashMap::default(),
         classes: FxHashMap::default(),
-        statements: Vec::new(),
+        conditions: Vec::new(),
+        tries: 0,
+        steps: Vec::new(),
     };
     module.collect(body);
-    module.statements
+    module.steps
 }
 
 struct ModuleBody<'s, 't> {
     source: &'s Source<'t>,
-    names: FxHashMap<Name, Value>,
+    names: Names,
     /// What an assigned name would be as a member: `setattr(Model, 'x', name)`.
     contents: FxHashMap<Name, WrittenContent>,
-    /// Positions of classes in `statements`.
+    /// Positions of classes in `steps`.
     classes: FxHashMap<Name, usize>,
-    statements: Vec<Statement>,
+    conditions: Vec<Condition>,
+    tries: usize,
+    steps: Vec<Step>,
 }
 
 impl ModuleBody<'_, '_> {
     fn collect(&mut self, body: &[Stmt]) {
         for statement in body {
+            self.names.note_changes(statement);
             match statement {
                 Stmt::Import(import) => self.import(import),
                 Stmt::ImportFrom(import) => self.import_from(import),
                 Stmt::ClassDef(class) => {
-                    let facts = class_facts(self.source, class, &self.names);
-                    self.names.remove(&facts.name);
-                    self.classes
-                        .insert(facts.name.clone(), self.statements.len());
-                    self.statements.push(Statement::Class(facts));
+                    let facts = class_facts(self.source, class, self.names.values());
+                    self.names.forget(&facts.name);
+                    self.classes.insert(facts.name.clone(), self.steps.len());
+                    self.push(Statement::Class(facts));
                 }
                 Stmt::FunctionDef(function) => self.rebind(function.name.as_str()),
                 Stmt::Assign(assignment) => self.assignment(assignment),
                 Stmt::AnnAssign(assignment) => {
-                    if let (Expr::Name(name), Some(value)) =
-                        (&*assignment.target, &assignment.value)
-                    {
-                        self.assign(name.id.as_str(), value);
-                    }
+                    self.assign(&assignment.target, assignment.value.as_deref());
+                }
+                Stmt::AugAssign(assignment) => {
+                    let is_certain = self.conditions.is_empty();
+                    self.names.add(self.source, assignment, None, is_certain);
                 }
                 Stmt::Expr(statement) => {
                     if let Expr::Call(call) = &*statement.value {
                         self.call(call);
                     }
                 }
-                Stmt::If(branch) => self.branches(branch),
-                Stmt::With(block) => self.collect(&block.body),
-                Stmt::For(block) => self.collect(&block.body),
-                Stmt::While(block) => self.collect(&block.body),
-                Stmt::Try(block) => {
-                    self.collect(&block.body);
-                    self.collect(&block.orelse);
-                    self.collect(&block.finalbody);
-                }
-                _ => {}
+                _ => self.compound(statement),
             }
         }
     }
 
-    /// Reads every branch: which one runs is not known. Type checkers' branches never run.
-    fn branches(&mut self, branch: &StmtIf) {
-        let test = self.source.expression(&branch.test);
-        if !matches!(&*test, "TYPE_CHECKING" | "typing.TYPE_CHECKING") {
-            self.collect(&branch.body);
+    fn compound(&mut self, statement: &Stmt) {
+        match statement {
+            Stmt::If(branch) => {
+                for body in branches(self.source, branch) {
+                    self.collect_when(Condition::Perhaps, body);
+                }
+            }
+            Stmt::Match(block) => {
+                for case in &block.cases {
+                    self.collect_when(Condition::Perhaps, &case.body);
+                }
+            }
+            Stmt::With(block) => {
+                let targets = block
+                    .items
+                    .iter()
+                    .filter_map(|item| item.optional_vars.as_ref());
+                targets.for_each(|target| self.assign(target, None));
+                self.collect(&block.body);
+            }
+            Stmt::For(block) => {
+                self.assign(&block.target, None);
+                self.collect_when(Condition::Perhaps, &block.body);
+            }
+            Stmt::While(block) => self.collect_when(Condition::Perhaps, &block.body),
+            Stmt::Try(block) => self.attempt(block),
+            _ => {}
         }
-        for clause in &branch.elif_else_clauses {
-            self.collect(&clause.body);
+    }
+
+    fn collect_when(&mut self, condition: Condition, body: &[Stmt]) {
+        self.conditions.push(condition);
+        self.collect(body);
+        self.conditions.pop();
+    }
+
+    fn attempt(&mut self, block: &StmtTry) {
+        let number = self.tries;
+        self.tries += 1;
+        let is_silent = !block.handlers.is_empty();
+        if is_silent {
+            self.collect_when(Condition::Trying(number), &block.body);
+            self.collect_when(Condition::Trying(number), &block.orelse);
+        } else {
+            self.collect(&block.body);
         }
+        for handler in &block.handlers {
+            let handler = &handler.as_except_handler();
+            let body = handler.map_or(&[][..], |handler| &handler.body);
+            self.collect_when(Condition::Failed(number), body);
+        }
+        self.collect(&block.finalbody);
+    }
+
+    fn push(&mut self, statement: Statement) {
+        self.steps.push(Step {
+            conditions: self.conditions.clone(),
+            statement,
+        });
     }
 
     fn import(&mut self, import: &StmtImport) {
         for alias in &import.names {
-            self.statements.push(Statement::Import {
+            self.push(Statement::Import {
                 path: alias.name.as_str().into(),
                 alias: alias.asname.as_ref().map(|name| name.as_str().into()),
             });
@@ -94,65 +141,77 @@ impl ModuleBody<'_, '_> {
     }
 
     fn import_from(&mut self, import: &StmtImportFrom) {
-        let names = import.names.iter().map(|alias| {
+        // The parser puts an empty name where it expects one.
+        let written = import.names.iter().filter(|alias| !alias.name.is_empty());
+        for alias in written.clone() {
+            self.names
+                .forget(alias.asname.as_ref().unwrap_or(&alias.name));
+        }
+        let names = written.map(|alias| {
             let renamed = alias.asname.as_ref().map(|name| name.as_str().into());
             (alias.name.as_str().into(), renamed)
         });
-        self.statements.push(Statement::ImportFrom {
+        self.push(Statement::ImportFrom {
             level: import.level,
             path: import.module.as_ref().map(|path| path.as_str().into()),
             names: names.collect(),
+            line: self.source.place(import.range()).line,
         });
     }
 
     fn rebind(&mut self, name: &str) {
-        self.names.remove(name);
+        self.names.forget(name);
+        self.contents.insert(name.into(), WrittenContent::Computed);
         self.classes.remove(name);
-        self.statements.push(Statement::Rebind(name.into()));
+        self.push(Statement::Rebind(name.into()));
     }
 
     fn assignment(&mut self, assignment: &StmtAssign) {
+        if let Expr::Call(call) = &*assignment.value {
+            self.call(call);
+        }
         for target in &assignment.targets {
             match target {
-                Expr::Name(name) => self.assign(name.id.as_str(), &assignment.value),
-                Expr::Attribute(attribute) => {
-                    let Some(owner) = dotted_name(&attribute.value) else {
-                        continue;
-                    };
-                    let content = self.content(&assignment.value);
-                    let place = self.source.place(attribute.attr.range());
-                    let name = Name::from(attribute.attr.as_str());
-                    self.set_member(
-                        &owner,
-                        WrittenMember {
-                            name: name.clone(),
-                            place,
-                            content,
-                        },
-                    );
-                    let value = dotted_name(&assignment.value);
-                    self.statements
-                        .push(Statement::SetAttribute { owner, name, value });
-                }
-                _ => {}
+                Expr::Attribute(attribute) => self.set_attribute(attribute, &assignment.value),
+                _ => self.assign(target, Some(&assignment.value)),
             }
         }
     }
 
-    fn assign(&mut self, name: &str, value: &Expr) {
-        self.rebind(name);
-        let scope = Scope {
+    fn set_attribute(&mut self, attribute: &ExprAttribute, value: &Expr) {
+        if let Some(owner) = dotted_name(&attribute.value) {
+            let name = Name::from(attribute.attr.as_str());
+            self.set_member(&owner, Some(&name), attribute.attr.range(), value);
+        }
+    }
+
+    fn scope(&self) -> Scope<'_> {
+        Scope {
             body: None,
-            module: Some(&self.names),
-        };
-        let known = evaluate(self.source, value, scope);
-        self.contents
-            .insert(name.into(), content_of(self.source, value, scope));
-        self.names.insert(name.into(), known);
-        if let Some(target) = dotted_name(value) {
-            self.statements.push(Statement::Alias {
-                name: name.into(),
-                target,
+            module: Some(self.names.values()),
+        }
+    }
+
+    /// Every target gets its value; `None` when only code knows it.
+    fn assign(&mut self, target: &Expr, value: Option<&Expr>) {
+        for (name, value) in assigned(target, value) {
+            let name = name.id.as_str();
+            let Some(value) = value else {
+                self.rebind(name);
+                continue;
+            };
+            let known = evaluate(self.source, value, self.scope());
+            let content = content_of(self.source, value, &known, self.scope());
+            self.classes.remove(name);
+            self.contents.insert(name.into(), content);
+            let is_certain = self.conditions.is_empty();
+            self.names.set(name, known, is_certain);
+            self.push(match dotted_name(value) {
+                Some(target) => Statement::Alias {
+                    name: name.into(),
+                    target,
+                },
+                None => Statement::Rebind(name.into()),
             });
         }
     }
@@ -161,57 +220,85 @@ impl ModuleBody<'_, '_> {
         let assigned = value
             .as_name_expr()
             .and_then(|name| self.contents.get(name.id.as_str()));
-        let scope = Scope {
-            body: None,
-            module: Some(&self.names),
-        };
-        assigned
-            .cloned()
-            .unwrap_or_else(|| content_of(self.source, value, scope))
+        assigned.cloned().unwrap_or_else(|| {
+            let known = evaluate(self.source, value, self.scope());
+            content_of(self.source, value, &known, self.scope())
+        })
     }
 
     /// A call may add members to the classes of this file that it receives.
     fn call(&mut self, call: &ExprCall) {
         let callee = dotted_name(&call.func).unwrap_or_default();
-        if let ("setattr", [Expr::Name(class), Expr::StringLiteral(name), value]) =
-            (&*callee, &*call.arguments.args)
-        {
-            let member = WrittenMember {
-                name: name.value.to_str().into(),
-                place: self.source.place(name.range()),
-                content: self.content(value),
+        if let ("setattr", [owner, name, value]) = (&*callee, &*call.arguments.args) {
+            let Some(owner) = dotted_name(owner) else {
+                return;
             };
-            self.set_member(class.id.as_str(), member);
+            let known = evaluate(self.source, name, self.scope());
+            let member = known.as_str().map(Name::from);
+            self.set_member(&owner, member.as_ref(), name.range(), value);
             return;
+        }
+        if callee == "__import__".into() || callee.rsplit('.').next() == Some("import_module") {
+            self.dynamic_import(call);
         }
         if callee.ends_with(".__set_name__") {
             return;
         }
-        for argument in call.arguments.args.iter().filter_map(Expr::as_name_expr) {
-            if let Some(class) = self.class_mut(argument.id.as_str()) {
+        let named = call.arguments.keywords.iter().map(|keyword| &keyword.value);
+        for argument in call.arguments.args.iter().chain(named) {
+            if let Some(name) = argument.as_name_expr()
+                && let Some(class) = self.class_mut(name.id.as_str())
+            {
                 class.has_runtime_members = true;
             }
         }
     }
 
-    fn set_member(&mut self, class: &str, member: WrittenMember) {
-        let Some(class) = self.class_mut(class) else {
+    /// Notes an import that may bring models: anything but a written name of an outside package.
+    fn dynamic_import(&mut self, call: &ExprCall) {
+        let path = call.arguments.args.first();
+        let path = path.map(|path| evaluate(self.source, path, self.scope()));
+        let is_outside = path
+            .as_ref()
+            .and_then(|path| path.as_str())
+            .is_some_and(|path| {
+                !path.starts_with('.') && path != "odoo" && !path.starts_with("odoo.")
+            });
+        if !is_outside {
+            let line = self.source.place(call.range()).line;
+            self.push(Statement::DynamicImport { line });
+        }
+    }
+
+    /// `owner.name = value`; `name` is `None` when code computes it.
+    fn set_member(&mut self, owner: &str, name: Option<&Name>, range: TextRange, value: &Expr) {
+        let content = self.content(value);
+        let place = self.source.place(range);
+        let Some(class) = self.class_mut(owner) else {
+            self.push(Statement::SetAttribute {
+                owner: owner.into(),
+                name: name.cloned(),
+                value: dotted_name(value),
+            });
             return;
         };
-        match class
-            .members
-            .iter_mut()
-            .find(|other| other.name == member.name)
-        {
-            Some(other) => *other = member,
-            None => class.members.push(member),
+        match name.cloned() {
+            Some(name) => class.members.push(WrittenMember {
+                name,
+                place,
+                content,
+            }),
+            None => class.has_runtime_members = true,
         }
     }
 
     fn class_mut(&mut self, name: &str) -> Option<&mut ClassFacts> {
         let position = *self.classes.get(name)?;
-        match self.statements.get_mut(position) {
-            Some(Statement::Class(class)) => Some(class),
+        match self.steps.get_mut(position) {
+            Some(Step {
+                statement: Statement::Class(class),
+                ..
+            }) => Some(class),
             _ => None,
         }
     }

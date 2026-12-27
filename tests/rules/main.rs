@@ -2,6 +2,7 @@
 
 mod arguments;
 mod classes;
+mod code;
 mod delegation;
 mod files;
 mod fingerprints;

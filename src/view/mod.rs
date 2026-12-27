@@ -8,6 +8,7 @@ mod refs;
 mod selection;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use self::assemble::{assemble, set_parent};
@@ -18,7 +19,7 @@ use crate::snapshot::{ClassHandle, ModuleRef, Snapshot};
 use crate::text::Name;
 use crate::value::Value;
 
-/// The models that a module sees. Cloning is cheap.
+/// The models that a module sees. Cloning is cheap; a view is equal only to its clones.
 #[derive(Clone, Debug)]
 pub struct View {
     data: Arc<ViewData>,
@@ -68,6 +69,20 @@ struct Model {
     gaps: Vec<Gap>,
 }
 
+impl PartialEq for View {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+    }
+}
+
+impl Eq for View {}
+
+impl Hash for View {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        Arc::as_ptr(&self.data).hash(state);
+    }
+}
+
 impl View {
     /// `asked` is the module whose own absence of loading does not matter.
     pub(crate) fn new(snapshot: Snapshot, modules: &BTreeSet<Name>, asked: Option<&Name>) -> Self {
@@ -111,7 +126,7 @@ impl View {
             .filter(|(names, _)| names.contains(name));
         gaps.extend(mentions.map(|(_, gap)| gap.clone()));
         if name.starts_with("x_") {
-            gaps.push(Gap::DatabaseField { name: name.into() });
+            gaps.push(Gap::DatabaseName { name: name.into() });
         }
         if gaps.is_empty() {
             Lookup::Absent

@@ -100,3 +100,53 @@ fn only_the_syntax_layer_knows_the_parser() {
         assert!(!text.contains("ruff_"), "{}", path.display());
     }
 }
+
+#[test]
+fn a_broken_init_does_not_involve_migrations() {
+    let view = Sources::new("18.0")
+        .module("order", &["base"], "")
+        .file("addons/order/__init__.py", "from . import (\n")
+        .file(
+            "addons/order/migrations/1.0/post.py",
+            "NAME = 'res.partner'\n",
+        )
+        .view("order");
+    let partner = model(&view, "res.partner");
+    assert_eq!(answer(partner.member("nothing")), "absent");
+}
+
+#[test]
+fn a_file_in_utf_16() {
+    let text: Vec<u8> = "class Order(models.Model):\n    _name = 'order'\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let view = Sources::new("18.0")
+        .module("order", &["base"], "")
+        .bytes("addons/order/models.py", &text)
+        .view("order");
+    assert_eq!(answer(view.model("order")), "UnreadableFile");
+}
+
+#[cfg(unix)]
+#[test]
+fn folders_that_link_to_themselves() {
+    let sources = Sources::new("18.0").module("order", &["base"], "");
+    for name in ["first", "second", "third"] {
+        let link = sources.path(&format!("addons/order/{name}"));
+        std::os::unix::fs::symlink(".", link).unwrap();
+    }
+    let project = sources.project();
+    assert!(project.fingerprint("order").is_ok());
+    assert!(project.snapshot().view("order").is_ok());
+}
+
+#[test]
+fn a_folder_that_python_cannot_import() {
+    let snapshot = Sources::new("18.0")
+        .module("order", &["base"], "")
+        .module("order.bak", &["base"], "")
+        .snapshot();
+    assert!(snapshot.module("order").is_some());
+    assert!(snapshot.module("order.bak").is_none());
+}

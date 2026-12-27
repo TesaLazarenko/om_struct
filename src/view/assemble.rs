@@ -59,7 +59,7 @@ impl Assembly {
         };
         let parents = class.inherit.as_deref().unwrap_or_default();
         let is_known = self.positions.contains_key(name);
-        let extends = parents.contains(name) || (class.inherit.is_none() && is_known);
+        let extends = class.extends_itself().unwrap_or(is_known);
         let mut gaps = class_gaps(class);
         if class.inherit.is_none() || class.inherits.is_none() {
             gaps.push(dynamic());
@@ -252,19 +252,18 @@ pub(super) fn set_parent(pairs: &mut Vec<(Name, Name)>, model: Name, field: Name
 
 /// What makes the members of one class incomplete.
 fn class_gaps(class: &ClassHandle) -> Vec<Gap> {
-    let mut gaps: Vec<_> = class
-        .unresolved
-        .iter()
-        .map(|base| Gap::UnresolvedBase {
+    let mut gaps = Vec::new();
+    for class in std::iter::once(class).chain(&class.ancestry) {
+        gaps.extend(class.unresolved.iter().map(|base| Gap::UnresolvedBase {
             class: class.qualified_name.clone(),
             base: base.clone(),
-        })
-        .collect();
-    let with_ancestry = std::iter::once(class).chain(&class.ancestry);
-    let changing = with_ancestry.filter(|class| class.has_runtime_members);
-    gaps.extend(changing.map(|class| Gap::RuntimeMembers {
-        class: class.qualified_name.clone(),
-    }));
+        }));
+        if class.has_runtime_members {
+            gaps.push(Gap::RuntimeMembers {
+                class: class.qualified_name.clone(),
+            });
+        }
+    }
     gaps
 }
 
