@@ -57,6 +57,7 @@ enum Target {
 pub(super) struct FileContext {
     pub(super) dotted: Name,
     pub(super) path: Arc<Path>,
+    pub(super) stamp: Stamp,
     pub(super) module: Option<Name>,
     is_package: bool,
 }
@@ -257,6 +258,7 @@ impl<'l> Loader<'l> {
         let file = FileContext {
             dotted: dotted.clone(),
             path: path.into(),
+            stamp,
             module: module.map(Name::from),
             is_package,
         };

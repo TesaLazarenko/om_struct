@@ -11,7 +11,7 @@ use pyo3::prelude::*;
 use crate::errors::lost;
 use crate::kinds::Kind;
 use crate::model::Delegation;
-use crate::value::{Argument, Decorator, Location, Signature, arguments, decorators};
+use crate::value::{Argument, Decorator, Extent, Location, Signature, arguments, decorators};
 
 /// A module of addons.
 #[pyclass(frozen, eq, hash, module = "om_struct")]
@@ -148,6 +148,12 @@ impl Definition {
         self.0.get().location().into()
     }
 
+    /// The lines of the class, with its decorators.
+    #[getter]
+    fn extent(&self) -> Extent {
+        Extent(self.0.get().extent())
+    }
+
     /// The members in source order and those that Odoo adds to the class.
     #[getter]
     fn members(&self) -> Vec<MemberDefinition> {
@@ -205,6 +211,12 @@ impl MemberDefinition {
     #[getter]
     fn location(&self) -> PyResult<Location> {
         Ok(self.get()?.location().into())
+    }
+
+    /// The lines of the statement, with decorators; `None` when Odoo adds the member itself.
+    #[getter]
+    fn extent(&self) -> PyResult<Option<Extent>> {
+        Ok(self.get()?.extent().map(Extent))
     }
 
     /// Whether Odoo adds the member itself, so the file does not have it.

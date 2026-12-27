@@ -10,10 +10,12 @@ from ._value import Value
 __all__ = [
     "Argument",
     "Attribute",
+    "ChangedFileError",
     "Computed",
     "Decorator",
     "Definition",
     "Delegation",
+    "Extent",
     "Field",
     "FieldFacts",
     "Gap",
@@ -33,6 +35,7 @@ __all__ = [
     "Snapshot",
     "UnknownModuleError",
     "UnreadableDirectoryError",
+    "UnreadableFileError",
     "UnreadableManifestError",
     "UnsupportedVersionError",
     "View",
@@ -56,11 +59,17 @@ class UnsupportedVersionError(OmStructError):
 class UnreadableDirectoryError(OmStructError):
     """A directory of modules cannot be listed."""
 
+class UnreadableFileError(OmStructError):
+    """The file cannot be read any more."""
+
 class UnknownModuleError(OmStructError):
     """No directory has this module."""
 
 class UnreadableManifestError(OmStructError):
     """The manifest of the module cannot be read."""
+
+class ChangedFileError(OmStructError):
+    """The file was changed or removed after the snapshot read it. Take a new snapshot."""
 
 @final
 class Project:
@@ -236,7 +245,13 @@ class Definition:
         """`_inherits` of the class; `None` when it is computed."""
 
     @property
-    def location(self) -> Location: ...
+    def location(self) -> Location:
+        """Where the name of the class is written."""
+
+    @property
+    def extent(self) -> Extent:
+        """The lines of the whole class, with its decorators."""
+
     @property
     def members(self) -> list[MemberDefinition]:
         """The members in source order and those that Odoo adds to the class."""
@@ -259,6 +274,11 @@ class MemberDefinition:
     @property
     def location(self) -> Location:
         """Where the name is written; for an implicit member this is the name of the class."""
+
+    @property
+    def extent(self) -> Extent | None:
+        """The lines of the statement that defines the member, with decorators; `None` when Odoo
+        adds the member itself, see `is_implicit`."""
 
     @property
     def is_implicit(self) -> bool:
@@ -469,6 +489,32 @@ class Location:
     @property
     def span(self) -> tuple[int, int]:
         """The first byte of the name and the byte after it, from the beginning of the file."""
+
+@final
+class Extent:
+    """The whole lines that a definition takes in its file, from the first decorator to the last
+    statement. Extents are equal when they come from the same state of the same file."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    @property
+    def path(self) -> str: ...
+    @property
+    def start_line(self) -> int:
+        """The first line, counted from 1."""
+
+    @property
+    def end_line(self) -> int:
+        """The last line, which belongs to the definition too."""
+
+    def text(self) -> str:
+        """Reads these lines from the file as they are written, with their indentation and without
+        the last line break. Bytes that are not UTF-8 are replaced. In a file with a syntax error,
+        see `Snapshot.problems`, the last line is a guess.
+
+        Raises `ChangedFileError` when the file is not the one that the snapshot was made from, and
+        `UnreadableFileError` when the system does not let read it.
+        """
 
 @final
 class Computed:

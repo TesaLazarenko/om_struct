@@ -40,6 +40,20 @@ create_exception!(
     "The manifest of the module cannot be read."
 );
 
+create_exception!(
+    om_struct,
+    ChangedFileError,
+    OmStructError,
+    "The file was changed or removed after the snapshot read it."
+);
+
+create_exception!(
+    om_struct,
+    UnreadableFileError,
+    OmStructError,
+    "The file cannot be read any more."
+);
+
 pub(crate) fn to_python(error: &om_struct::Error) -> PyErr {
     let message = error.to_string();
     match error {
@@ -48,6 +62,8 @@ pub(crate) fn to_python(error: &om_struct::Error) -> PyErr {
         om_struct::Error::UnreadableDirectory { .. } => UnreadableDirectoryError::new_err(message),
         om_struct::Error::UnknownModule { .. } => UnknownModuleError::new_err(message),
         om_struct::Error::UnreadableManifest { .. } => UnreadableManifestError::new_err(message),
+        om_struct::Error::ChangedFile { .. } => ChangedFileError::new_err(message),
+        om_struct::Error::UnreadableFile { .. } => UnreadableFileError::new_err(message),
         _ => OmStructError::new_err(message),
     }
 }

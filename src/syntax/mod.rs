@@ -48,7 +48,7 @@ fn parsed(text: &str) -> Parsed<ModModule> {
 
 fn first_error(module: &Parsed<ModModule>, source: &Source<'_>) -> Option<SyntaxProblem> {
     module.errors().first().map(|error| SyntaxProblem {
-        line: source.place(error.range()).line,
+        line: source.line(error.range()),
         message: error.error.to_string().into(),
     })
 }

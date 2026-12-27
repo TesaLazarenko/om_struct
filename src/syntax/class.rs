@@ -11,7 +11,7 @@ use super::evaluate::{Scope, Source, call_facts, dotted_name, evaluate};
 use super::facts::{ClassFacts, WrittenContent, WrittenMember};
 use super::names::{Names, assigned, branches};
 use crate::member::{Binding, Decorator, MethodFacts, Parameter, ParameterKind, Signature};
-use crate::text::Name;
+use crate::text::{Name, Place};
 use crate::value::Value;
 
 /// Attributes that decide which model a class builds, and defaults of field classes.
@@ -56,7 +56,7 @@ pub(super) fn class_facts(
         .collect();
     ClassFacts {
         name: class.name.as_str().into(),
-        place: source.place(class.name.range()),
+        place: source.place(class.name.range(), class.range()),
         bases: bases.map(|base| base_name(source, base)).collect(),
         attributes: Arc::new(attributes),
         members: body.members,
@@ -101,12 +101,16 @@ impl ClassBody<'_, '_> {
                 Stmt::FunctionDef(function) => self.method(function),
                 Stmt::Assign(assignment) => {
                     for target in &assignment.targets {
-                        self.assign(target, Some(&assignment.value));
+                        self.assign(target, Some(&assignment.value), assignment.range());
                     }
                 }
                 Stmt::AnnAssign(assignment) => {
                     if assignment.value.is_some() {
-                        self.assign(&assignment.target, assignment.value.as_deref());
+                        self.assign(
+                            &assignment.target,
+                            assignment.value.as_deref(),
+                            assignment.range(),
+                        );
                     }
                 }
                 Stmt::AugAssign(assignment) => {
@@ -115,7 +119,8 @@ impl ClassBody<'_, '_> {
                         .add(self.source, assignment, module, self.is_certain);
                 }
                 Stmt::ClassDef(class) => {
-                    self.push(&class.name, class.name.range(), WrittenContent::Attribute);
+                    let place = self.source.place(class.name.range(), class.range());
+                    self.push(&class.name, place, WrittenContent::Attribute);
                 }
                 Stmt::Expr(expression) => self.note_namespace(expression.range()),
                 Stmt::If(branch) => {
@@ -160,29 +165,31 @@ impl ClassBody<'_, '_> {
         }
     }
 
-    fn push(&mut self, name: &str, range: TextRange, content: WrittenContent) {
+    fn push(&mut self, name: &str, place: Place, content: WrittenContent) {
         self.members.push(WrittenMember {
             name: mangled(self.class_name, name),
-            place: self.source.place(range),
+            place,
             content,
         });
     }
 
-    fn assign(&mut self, target: &Expr, value: Option<&Expr>) {
+    /// `statement` is the range of the whole assignment.
+    fn assign(&mut self, target: &Expr, value: Option<&Expr>, statement: TextRange) {
         if target.is_subscript_expr() {
             self.note_namespace(target.range());
         }
         for (target, value) in assigned(target, value) {
             let name = target.id.as_str();
+            let place = self.source.place(target.range(), statement);
             let Some(value) = value else {
                 self.names.forget(name);
-                self.push(name, target.range(), WrittenContent::Computed);
+                self.push(name, place, WrittenContent::Computed);
                 continue;
             };
             let known = evaluate(self.source, value, self.scope());
             let content = content_of(self.source, value, &known, self.scope());
             self.names.set(name, known, self.is_certain);
-            self.push(name, target.range(), content);
+            self.push(name, place, content);
         }
     }
 
@@ -191,7 +198,8 @@ impl ClassBody<'_, '_> {
         self.names.forget(name);
         if !is_property_accessor(function) {
             let facts = method_facts(self.source, function);
-            self.push(name, function.name.range(), WrittenContent::Method(facts));
+            let place = self.source.place(function.name.range(), function.range());
+            self.push(name, place, WrittenContent::Method(facts));
         }
     }
 
@@ -211,10 +219,10 @@ impl ClassBody<'_, '_> {
         };
         search.visit_body(&class.body);
         self.has_runtime_members |= search.has_computed_names;
-        for (name, range) in search.names {
+        for (name, place) in search.names {
             let is_new = |other: &WrittenMember| *other.name != *name;
             if self.members.iter().all(is_new) {
-                self.push(&name, range, WrittenContent::Computed);
+                self.push(&name, place, WrittenContent::Computed);
             }
         }
     }
@@ -355,7 +363,7 @@ fn plain_parameter(
 struct OwnAssignments<'s, 't> {
     source: &'s Source<'t>,
     class_name: &'s str,
-    names: Vec<(Name, TextRange)>,
+    names: Vec<(Name, Place)>,
     has_computed_names: bool,
 }
 
@@ -376,7 +384,8 @@ impl<'a> Visitor<'a> for OwnAssignments<'_, '_> {
             {
                 if self.is_own_class(&target.value) {
                     let name = target.attr.as_str().into();
-                    self.names.push((name, target.attr.range()));
+                    let place = self.source.place(target.attr.range(), assignment.range());
+                    self.names.push((name, place));
                 }
             }
         }
@@ -390,7 +399,10 @@ impl<'a> Visitor<'a> for OwnAssignments<'_, '_> {
             && self.is_own_class(owner)
         {
             match name.as_string_literal_expr() {
-                Some(name) => self.names.push((name.value.to_str().into(), name.range())),
+                Some(name) => {
+                    let place = self.source.place(name.range(), call.range());
+                    self.names.push((name.value.to_str().into(), place));
+                }
                 None => self.has_computed_names = true,
             }
         }

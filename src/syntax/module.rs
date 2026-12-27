@@ -3,14 +3,14 @@
 use ruff_python_ast::{
     Expr, ExprAttribute, ExprCall, Stmt, StmtAssign, StmtImport, StmtImportFrom, StmtTry,
 };
-use ruff_text_size::{Ranged, TextRange};
+use ruff_text_size::Ranged;
 use rustc_hash::FxHashMap;
 
 use super::class::{class_facts, content_of};
 use super::evaluate::{Scope, Source, dotted_name, evaluate};
 use super::facts::{ClassFacts, Condition, Statement, Step, WrittenContent, WrittenMember};
 use super::names::{Names, assigned, branches};
-use crate::text::Name;
+use crate::text::{Name, Place};
 
 pub(super) fn steps(source: &Source<'_>, body: &[Stmt]) -> Vec<Step> {
     let mut module = ModuleBody {
@@ -155,7 +155,7 @@ impl ModuleBody<'_, '_> {
             level: import.level,
             path: import.module.as_ref().map(|path| path.as_str().into()),
             names: names.collect(),
-            line: self.source.place(import.range()).line,
+            line: self.source.line(import.range()),
         });
     }
 
@@ -172,16 +172,19 @@ impl ModuleBody<'_, '_> {
         }
         for target in &assignment.targets {
             match target {
-                Expr::Attribute(attribute) => self.set_attribute(attribute, &assignment.value),
+                Expr::Attribute(attribute) => self.set_attribute(attribute, assignment),
                 _ => self.assign(target, Some(&assignment.value)),
             }
         }
     }
 
-    fn set_attribute(&mut self, attribute: &ExprAttribute, value: &Expr) {
+    fn set_attribute(&mut self, attribute: &ExprAttribute, assignment: &StmtAssign) {
         if let Some(owner) = dotted_name(&attribute.value) {
             let name = Name::from(attribute.attr.as_str());
-            self.set_member(&owner, Some(&name), attribute.attr.range(), value);
+            let place = self
+                .source
+                .place(attribute.attr.range(), assignment.range());
+            self.set_member(&owner, Some(&name), place, &assignment.value);
         }
     }
 
@@ -235,7 +238,8 @@ impl ModuleBody<'_, '_> {
             };
             let known = evaluate(self.source, name, self.scope());
             let member = known.as_str().map(Name::from);
-            self.set_member(&owner, member.as_ref(), name.range(), value);
+            let place = self.source.place(name.range(), call.range());
+            self.set_member(&owner, member.as_ref(), place, value);
             return;
         }
         if callee == "__import__".into() || callee.rsplit('.').next() == Some("import_module") {
@@ -265,15 +269,14 @@ impl ModuleBody<'_, '_> {
                 !path.starts_with('.') && path != "odoo" && !path.starts_with("odoo.")
             });
         if !is_outside {
-            let line = self.source.place(call.range()).line;
+            let line = self.source.line(call.range());
             self.push(Statement::DynamicImport { line });
         }
     }
 
     /// `owner.name = value`; `name` is `None` when code computes it.
-    fn set_member(&mut self, owner: &str, name: Option<&Name>, range: TextRange, value: &Expr) {
+    fn set_member(&mut self, owner: &str, name: Option<&Name>, place: Place, value: &Expr) {
         let content = self.content(value);
-        let place = self.source.place(range);
         let Some(class) = self.class_mut(owner) else {
             self.push(Statement::SetAttribute {
                 owner: owner.into(),

@@ -12,6 +12,7 @@ import om_struct
 from om_struct import (
     Attribute,
     Binding,
+    ChangedFileError,
     Computed,
     Field,
     FieldFacts,
@@ -417,3 +418,29 @@ def test_threads(project: Project) -> None:
     for thread in threads:
         thread.join(timeout=30)
     assert counts == [4] * 8
+
+
+def test_extents(project: Project, sources: Sources) -> None:
+    order = project.snapshot().view("extra").model("order")
+    assert order is not None
+    path = sources.root / "odoo/addons/order/models.py"
+    lines = path.read_text(encoding="utf-8").split("\n")
+    definition = next(item for item in order.linearization if Path(item.location.path) == path)
+    names = {item.name: item for item in definition.members if not item.is_implicit}
+    assert len(names) > 3
+    for member in names.values():
+        extent = member.extent
+        assert extent is not None
+        assert extent.start_line <= member.location.line <= extent.end_line
+        assert extent.text() == "\n".join(lines[extent.start_line - 1 : extent.end_line])
+        assert Path(extent.path) == path
+        assert str(extent) == f"{path}:{extent.start_line}-{extent.end_line}"
+        assert member.extent == extent
+        assert hash(member.extent) == hash(extent)
+    assert definition.extent.text().startswith("class Order(")
+    implicit = definition.member("create_uid")
+    assert implicit is not None
+    assert implicit.extent is None
+    path.write_text("", encoding="utf-8")
+    with pytest.raises(ChangedFileError, match="was changed"):
+        definition.extent.text()

@@ -16,12 +16,14 @@ pub struct Span {
     pub end: u32,
 }
 
-/// A span together with the line and the column where it starts.
+/// The span of a name, the line and the column where it starts, and the lines of what it names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Place {
     pub(crate) span: Span,
     pub(crate) line: u32,
     pub(crate) column: u32,
+    pub(crate) first_line: u32,
+    pub(crate) last_line: u32,
 }
 
 /// Where a class or a member is written: the span covers its name.
@@ -79,25 +81,46 @@ impl LineIndex {
         for (offset, byte) in (1_u32..).zip(bytes) {
             let is_lone_return =
                 *byte == b'\r' && bytes.get(offset as usize).is_none_or(|next| *next != b'\n');
-            if *byte == b'\n' || is_lone_return {
+            let has_next = (offset as usize) < bytes.len();
+            if has_next && (*byte == b'\n' || is_lone_return) {
                 starts.push(offset);
             }
         }
         Self { starts }
     }
 
-    pub(crate) fn place(&self, span: Span) -> Place {
-        let line = self.starts.partition_point(|start| *start <= span.start);
-        let line_start = self
-            .starts
-            .get(line.saturating_sub(1))
-            .copied()
-            .unwrap_or(0);
+    /// The place of a name that `whole` declares.
+    pub(crate) fn place(&self, name: Span, whole: Span) -> Place {
+        let line = self.line(name.start);
         Place {
-            span,
-            line: u32::try_from(line).unwrap_or(u32::MAX),
-            column: span.start.saturating_sub(line_start),
+            span: name,
+            line,
+            column: name.start.saturating_sub(self.start(line)),
+            first_line: self.line(whole.start),
+            last_line: self.line(whole.end),
         }
+    }
+
+    /// The line that holds an offset, counted from 1.
+    pub(crate) fn line(&self, offset: u32) -> u32 {
+        let line = self.starts.partition_point(|start| *start <= offset);
+        u32::try_from(line).unwrap_or(u32::MAX)
+    }
+
+    /// The whole lines of `text` from `first` to `last`, without the last line break.
+    pub(crate) fn lines<'t>(&self, text: &'t str, first: u32, last: u32) -> &'t str {
+        let start = self.start(first) as usize;
+        let next = self.starts.get(last as usize);
+        let end = next.map_or(text.len(), |offset| *offset as usize);
+        let lines = text.get(start..end).unwrap_or_default();
+        let lines = lines.strip_suffix('\n').unwrap_or(lines);
+        lines.strip_suffix('\r').unwrap_or(lines)
+    }
+
+    /// The offset of the first byte of a line.
+    fn start(&self, line: u32) -> u32 {
+        let position = (line as usize).saturating_sub(1);
+        self.starts.get(position).copied().unwrap_or(0)
     }
 }
 
@@ -107,10 +130,11 @@ mod tests {
 
     fn line_and_column(text: &str, needle: &str) -> (u32, u32) {
         let start = u32::try_from(text.find(needle).unwrap()).unwrap();
-        let place = LineIndex::new(text).place(Span {
+        let name = Span {
             start,
             end: start + 1,
-        });
+        };
+        let place = LineIndex::new(text).place(name, name);
         (place.line, place.column)
     }
 

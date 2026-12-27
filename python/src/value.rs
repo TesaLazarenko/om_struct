@@ -7,6 +7,7 @@ use pyo3::IntoPyObjectExt;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple};
 
+use crate::errors;
 use crate::kinds::Kind;
 
 /// A value that needs running code: the text of the expression.
@@ -103,6 +104,45 @@ impl Location {
 
     fn __repr__(&self) -> String {
         format!("<Location {}>", self.__str__())
+    }
+}
+
+/// The lines of a definition.
+#[pyclass(frozen, eq, hash, module = "om_struct")]
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) struct Extent(pub(crate) om_struct::Extent);
+
+#[pymethods]
+impl Extent {
+    #[getter]
+    fn path(&self) -> OsString {
+        self.0.path().into()
+    }
+
+    /// The first line, counted from 1.
+    #[getter]
+    fn start_line(&self) -> u32 {
+        self.0.start_line()
+    }
+
+    /// The last line, which belongs to the definition too.
+    #[getter]
+    fn end_line(&self) -> u32 {
+        self.0.end_line()
+    }
+
+    /// Reads these lines from the file.
+    fn text(&self, python: Python<'_>) -> PyResult<String> {
+        let text = python.detach(|| self.0.text());
+        text.map_err(|error| errors::to_python(&error))
+    }
+
+    fn __str__(&self) -> String {
+        self.0.to_string()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<Extent {}>", self.0)
     }
 }
 

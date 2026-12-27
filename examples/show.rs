@@ -1,6 +1,8 @@
 //! Prints a model as one module sees it.
 //!
-//! `show --odoo /src/odoo [--addons DIR]... --module sale [sale.order [member]]`
+//! `show --odoo /src/odoo [--addons DIR]... --module sale [--source] [sale.order [member]]`
+//!
+//! `--source` prints the code of every class of the model or of every definition of the member.
 
 use std::error::Error;
 use std::process::ExitCode;
@@ -12,6 +14,7 @@ struct Arguments {
     odoo: String,
     addons: Vec<String>,
     module: String,
+    with_source: bool,
     names: Vec<String>,
 }
 
@@ -38,7 +41,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         return Ok(());
     };
     match view.model(model_name) {
-        Lookup::Found(model) => show_model(&model, names.next().map(String::as_str)),
+        Lookup::Found(model) => match names.next() {
+            Some(name) => show_member(&model, name, arguments.with_source)?,
+            None => show_model(&model, arguments.with_source)?,
+        },
         Lookup::Absent => explain_absence(&snapshot, &view, model_name),
         Lookup::Unknown(gaps) => gaps.iter().for_each(|gap| println!("cannot tell: {gap}")),
     }
@@ -54,26 +60,40 @@ fn arguments() -> Result<Arguments, String> {
             "--odoo" => arguments.odoo = value()?,
             "--addons" => arguments.addons.push(value()?),
             "--module" => arguments.module = value()?,
+            "--source" => arguments.with_source = true,
             _ => arguments.names.push(word),
         }
     }
     if arguments.odoo.is_empty() || arguments.module.is_empty() {
         return Err(
-            "usage: show --odoo DIR [--addons DIR]... --module NAME [MODEL [MEMBER]]".into(),
+            "usage: show --odoo DIR [--addons DIR]... --module NAME [--source] [MODEL [MEMBER]]"
+                .into(),
         );
     }
     Ok(arguments)
 }
 
-fn show_model(model: &ModelRef<'_>, member: Option<&str>) {
-    if let Some(name) = member {
-        match model.member(name) {
-            Lookup::Found(member) => member.definitions().for_each(|step| print_step(&step)),
-            Lookup::Absent => println!("{} has no {name}", model.name()),
-            Lookup::Unknown(gaps) => gaps.iter().for_each(|gap| println!("cannot tell: {gap}")),
+fn show_member(
+    model: &ModelRef<'_>,
+    name: &str,
+    with_source: bool,
+) -> Result<(), om_struct::Error> {
+    match model.member(name) {
+        Lookup::Found(member) => {
+            for step in member.definitions() {
+                print_step(&step);
+                if with_source && let Some(extent) = step.extent() {
+                    println!("{}\n", extent.text()?);
+                }
+            }
         }
-        return;
+        Lookup::Absent => println!("{} has no {name}", model.name()),
+        Lookup::Unknown(gaps) => gaps.iter().for_each(|gap| println!("cannot tell: {gap}")),
     }
+    Ok(())
+}
+
+fn show_model(model: &ModelRef<'_>, with_source: bool) -> Result<(), om_struct::Error> {
     println!("{} ({:?})", model.name(), model.kind());
     println!("\nclasses:");
     for definition in model.linearization() {
@@ -82,6 +102,9 @@ fn show_model(model: &ModelRef<'_>, member: Option<&str>) {
             definition.qualified_name(),
             definition.location()
         );
+        if with_source {
+            println!("{}\n", definition.extent().text()?);
+        }
     }
     println!("\nfields:");
     for field in model.fields() {
@@ -96,6 +119,7 @@ fn show_model(model: &ModelRef<'_>, member: Option<&str>) {
         println!("  {}{}", method.name(), method.signature());
         method.definitions().for_each(|step| print_step(&step));
     }
+    Ok(())
 }
 
 fn print_step(step: &MemberDefinitionRef<'_>) {

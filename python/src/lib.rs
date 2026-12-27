@@ -21,8 +21,9 @@ mod _native {
     use crate::definition::{Definition, FieldFacts, MemberDefinition, MethodFacts, Module};
     #[pymodule_export]
     use crate::errors::{
-        NotOdooError, OmStructError, UnknownModuleError, UnreadableDirectoryError,
-        UnreadableManifestError, UnsupportedVersionError,
+        ChangedFileError, NotOdooError, OmStructError, UnknownModuleError,
+        UnreadableDirectoryError, UnreadableFileError, UnreadableManifestError,
+        UnsupportedVersionError,
     };
     #[pymodule_export]
     use crate::model::{Attribute, Delegation, Field, Lookup, Method, Model, View};
@@ -30,6 +31,6 @@ mod _native {
     use crate::project::{Project, Snapshot};
     #[pymodule_export]
     use crate::value::{
-        Argument, Computed, Decorator, Gap, Location, Parameter, Problem, Signature,
+        Argument, Computed, Decorator, Extent, Gap, Location, Parameter, Problem, Signature,
     };
 }

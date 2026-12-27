@@ -600,6 +600,38 @@ fn locations_match(case: &Case) {
     differences.finish("locations");
 }
 
+/// Every definition takes the lines that `ast` of Python gives, and its text is these lines.
+fn extents_match(case: &Case) {
+    let mut lines: HashMap<(PathBuf, u32), BTreeSet<(u32, u32)>> = HashMap::new();
+    for line in case.lines("lines.tsv") {
+        let number = |at: usize| line[at].parse().unwrap();
+        let place = (PathBuf::from(&line[0]), number(1));
+        lines
+            .entry(place)
+            .or_default()
+            .insert((number(2), number(3)));
+    }
+    let modules: Vec<_> = case.snapshot.modules().collect();
+    let classes: Vec<_> = modules.iter().flat_map(ModuleRef::definitions).collect();
+    let differences = in_parallel(&classes, |class, differences| {
+        let path = fs::canonicalize(class.location().path()).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        let text: Vec<_> = text.lines().collect();
+        let members = class.members().filter(|member| !member.is_implicit());
+        let members = members.map(|member| (member.location().line(), member.extent().unwrap()));
+        for (line, extent) in members.chain([(class.location().line(), class.extent())]) {
+            let (start, end) = (extent.start_line(), extent.end_line());
+            let known = lines.get(&(path.clone(), line));
+            let is_known = known.is_some_and(|known| known.contains(&(start, end)));
+            differences.check(|| format!("{extent} {known:?}"), &is_known, &true);
+            let expected = text[start as usize - 1..end as usize].join("\n");
+            let found = extent.text().unwrap().replace("\r\n", "\n");
+            differences.check(|| format!("text of {extent}"), &found, &expected);
+        }
+    });
+    differences.finish("extents");
+}
+
 /// Only computed names of models are not understood in Odoo itself.
 fn gaps_are_only_dynamic_names(case: &Case) {
     let gaps = case.snapshot.view_all().gaps();
@@ -666,6 +698,12 @@ macro_rules! compare_with_odoo {
             #[ignore = "needs the sources of Odoo"]
             fn locations() {
                 locations_match(&Case::new($version));
+            }
+
+            #[test]
+            #[ignore = "needs the sources of Odoo"]
+            fn extents() {
+                extents_match(&Case::new($version));
             }
 
             #[test]
@@ -746,6 +784,12 @@ fn oca_models() {
 #[ignore = "needs the sources of Odoo and OCA"]
 fn oca_arguments() {
     arguments_match(&oca());
+}
+
+#[test]
+#[ignore = "needs the sources of Odoo and OCA"]
+fn oca_extents() {
+    extents_match(&oca());
 }
 
 #[test]

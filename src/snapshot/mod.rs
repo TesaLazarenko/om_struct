@@ -3,6 +3,7 @@
 mod build;
 mod cache;
 mod class;
+mod extent;
 mod loader;
 mod prefetch;
 mod refs;
@@ -15,6 +16,7 @@ use std::sync::Arc;
 pub(crate) use self::cache::{FileCache, Stamp};
 pub use self::class::ModelName;
 pub(crate) use self::class::{Class, ClassHandle};
+pub use self::extent::Extent;
 pub(crate) use self::loader::BrokenFile;
 use self::loader::{Loaded, Loader};
 use self::prefetch::prefetch;

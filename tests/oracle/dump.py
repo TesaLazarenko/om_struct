@@ -8,6 +8,7 @@ The files in OUTPUT are described in README.md next to this script.
 from __future__ import annotations
 
 import argparse
+import ast
 import importlib
 import importlib.abc
 import importlib.machinery
@@ -308,6 +309,39 @@ def write_classes(odoo: Odoo, output: Path) -> None:
         print("B", *sorted(names), sep="\t", file=file)
 
 
+def write_lines(output: Path) -> None:
+    """The first and the last line of every statement that may define a class or a member.
+
+    Files of modules that cannot be installed are here too: nothing is imported for this.
+    """
+    roots = map(Path, sys.modules["odoo.addons"].__path__)
+    paths = {path for root in roots for path in root.rglob("*.py")}
+    with (output / "lines.tsv").open("w") as file:
+        for path in sorted({path.resolve() for path in paths}):
+            try:
+                tree = ast.parse(path.read_bytes())
+            except (SyntaxError, ValueError):  # templates of modules; a class there is a difference
+                continue
+            for line, start, end in sorted(set(statements(tree))):
+                print(path, line, start, end, sep="\t", file=file)
+
+
+def statements(tree: ast.AST) -> Iterator[tuple[int, int, int]]:
+    """The line of the name, the first and the last line."""
+    for node in ast.walk(tree):
+        match node:
+            case ast.ClassDef() | ast.FunctionDef() | ast.AsyncFunctionDef():
+                start = min(item.lineno for item in [node, *node.decorator_list])
+                yield node.lineno, start, node.end_lineno
+            case ast.Assign() | ast.AnnAssign():
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                for target in (part for target in targets for part in ast.walk(target)):
+                    if isinstance(target, ast.Name | ast.Attribute):
+                        yield target.end_lineno, node.lineno, node.end_lineno
+            case ast.Call(func=ast.Name(id="setattr"), args=[_, name, _]):
+                yield name.lineno, node.lineno, node.end_lineno
+
+
 def describe(odoo: Odoo, name: str, model: type, errors: list[str]) -> str:
     """The order of classes and the delegated fields of one model of one view.
 
@@ -442,6 +476,7 @@ def main() -> None:
     if failed and not arguments.stub_missing:
         raise SystemExit("modules that cannot be imported:\n" + "\n".join(failed))
     write_classes(ODOO, output)
+    write_lines(output)
     errors = write_views(ODOO, output, arguments.jobs)
     write_fields(ODOO, output)
     if errors and not addons:

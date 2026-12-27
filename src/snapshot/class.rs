@@ -7,6 +7,8 @@ use std::ops::Deref;
 use std::path::Path;
 use std::sync::Arc;
 
+use super::cache::Stamp;
+use super::extent::Extent;
 use crate::member::MemberContent;
 use crate::text::{Location, Name, Place};
 use crate::value::Value;
@@ -34,6 +36,8 @@ pub(crate) struct Class {
     /// The addons module; `None` for classes of Odoo itself.
     pub(crate) module: Option<Name>,
     pub(crate) path: Arc<Path>,
+    /// The state of the file when it was read.
+    pub(crate) stamp: Stamp,
     pub(crate) place: Place,
     /// The Python classes it inherits from in the order of attribute lookup, without itself.
     pub(crate) ancestry: Vec<ClassHandle>,
@@ -121,6 +125,11 @@ impl Class {
 
     pub(crate) fn location(&self) -> Location<'_> {
         Location::new(&self.path, self.place)
+    }
+
+    /// The lines of the class or of its member at `place`.
+    pub(crate) fn extent(&self, place: Place) -> Extent {
+        Extent::new(Arc::clone(&self.path), self.stamp, place)
     }
 }
 

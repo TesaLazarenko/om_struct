@@ -60,6 +60,7 @@ impl Loader<'_> {
             name: facts.name.clone(),
             module: file.module.clone(),
             path: file.path.clone(),
+            stamp: file.stamp,
             place: facts.place,
             ancestry: bases.ancestry,
             unresolved: bases.unresolved,

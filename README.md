@@ -15,7 +15,7 @@ cargo run --release --example show -- --odoo /src/odoo --addons /src/my_addons -
 ```
 
 Команда друкує класи моделі, її поля й методи з усіма визначеннями та місцями у файлах. Останнім словом можна додати
-назву поля чи методу. `/src/odoo` це каталог, у якому лежить пакет `odoo`: клон репозиторію або `site-packages`.
+назву поля чи методу, а з `--source` побачити й код кожного визначення. `/src/odoo` це каталог, у якому лежить пакет `odoo`: клон репозиторію або `site-packages`.
 
 ## Rust
 
@@ -54,6 +54,21 @@ om_struct = { git = "<адреса репозиторію>" }
 ```bash
 pip install ./python
 ```
+
+## Код визначення
+
+Кожен клас, поле й метод знає свої рядки у файлі й може віддати свій код:
+
+```python
+for step in order.method("action_confirm").definitions:
+    extent = step.extent  # None, якщо член додає сама Odoo, як create_uid
+    if extent is not None:
+        print(extent.path, extent.start_line, extent.end_line)
+        print(extent.text())
+```
+
+У Rust те саме: `step.extent()` з `start_line()`, `end_line()` і `text()`. Код читається з файла в мить запиту. Якщо
+файл відтоді змінили, буде помилка `ChangedFile`: візьміть новий знімок.
 
 ## Три відповіді
 

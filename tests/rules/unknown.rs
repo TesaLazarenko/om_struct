@@ -401,7 +401,7 @@ fn where_the_trouble_is() {
     assert_eq!(modules, ["missing"]);
     let file = gaps.iter().find(|gap| gap.path().is_some()).unwrap();
     let path = sources.path("addons/order/models.py");
-    assert_eq!((file.path(), file.line()), (Some(&*path), Some(3)));
+    assert_eq!((file.path(), file.line()), (Some(&*path), Some(2)));
     let problems = snapshot.problems();
     let broken = problems
         .iter()

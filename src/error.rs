@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use crate::text::Name;
 
-/// Why a project or a view cannot be opened.
+/// Why a project or a view cannot be opened or a text cannot be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
@@ -42,6 +42,18 @@ pub enum Error {
         /// What is wrong.
         message: Name,
     },
+    /// The file was changed or removed after the snapshot read it.
+    ChangedFile {
+        /// The file.
+        path: PathBuf,
+    },
+    /// The file is the same but cannot be read any more.
+    UnreadableFile {
+        /// The file.
+        path: PathBuf,
+        /// The reason given by the system.
+        message: String,
+    },
 }
 
 impl fmt::Display for Error {
@@ -61,7 +73,8 @@ impl fmt::Display for Error {
                     path.display()
                 )
             }
-            Self::UnreadableDirectory { path, message } => {
+            Self::UnreadableDirectory { path, message }
+            | Self::UnreadableFile { path, message } => {
                 write!(formatter, "{}: {message}", path.display())
             }
             Self::UnknownModule { name } => {
@@ -76,6 +89,13 @@ impl fmt::Display for Error {
                 message,
             } => {
                 write!(formatter, "{}:{line}: {message}", path.display())
+            }
+            Self::ChangedFile { path } => {
+                write!(
+                    formatter,
+                    "{} was changed or removed after it was read, take a new snapshot",
+                    path.display()
+                )
             }
         }
     }

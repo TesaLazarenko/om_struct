@@ -25,8 +25,9 @@ class Order(models.Model):
 
 
 def example() -> str:
-    (code,) = re.findall(r"```python\n(.*?)```", README.read_text(encoding="utf-8"), re.DOTALL)
-    return str(code)
+    """All pieces of code of the README as one program."""
+    parts = re.findall(r"```python\n(.*?)```", README.read_text(encoding="utf-8"), re.DOTALL)
+    return "\n\n".join(parts)
 
 
 def test_example_runs(sources: Sources) -> None:
@@ -35,6 +36,7 @@ def test_example_runs(sources: Sources) -> None:
     addons = sources.root / "addons"
     addons.mkdir()
     code = example().replace("/src/odoo", str(sources.root)).replace("/src/my_addons", str(addons))
+    code += '\nassert order is not None\nprint(code(order, "action_confirm"))\n'
     path = sources.file("example.py", code)
     result = subprocess.run(
         [sys.executable, str(path)], capture_output=True, text=True, check=True
@@ -44,6 +46,9 @@ def test_example_runs(sources: Sources) -> None:
     assert lines[1] == "(self, force=False)"
     assert lines[2].startswith("odoo.addons.sale.models.Order ")
     assert lines[3] == "no such name"
+    assert lines[4].startswith("# ")
+    assert lines[4].endswith("models.py:10-11")
+    assert lines[5:] == ["    def action_confirm(self, force=False):", "        return True"]
 
 
 def test_example_is_typed(tmp_path: Path) -> None:

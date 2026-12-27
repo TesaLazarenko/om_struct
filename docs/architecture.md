@@ -1,6 +1,6 @@
 # Архітектура `om_struct`
 
-Четверта редакція, 2026-12-27: усе описане тут збудовано. Назва скорочує «Odoo module structure». Тут описано,
+П'ята редакція, 2026-12-27: усе описане тут збудовано. Назва скорочує «Odoo module structure». Тут описано,
 **що** робить бібліотека і **чому** саме так; порядок роботи з перевіркою кожного кроку є в [plan.md](plan.md).
 
 Джерела: «№N» це [звіт N](research/README.md), **[А]** це перевірка архітектора запуском, **[П]** це перевірка плану
@@ -18,6 +18,7 @@
 | Які є поля й методи | `fields()`, `methods()`, `field(…)`, `method(…)` | 1 |
 | Які аргументи приймає метод | `signature()` | 1 |
 | Де це у файлах | `location()` кожного визначення | 1 |
+| Де визначення починається й закінчується, його код | `extent()`: рядки й `text()` | 4 |
 | Вказати модуль і всі addons, у яких він живе | `Project::open(odoo, addons)`, `snapshot.view("мій_модуль")` | 1 |
 | Крейт для проєктів Rust | пакет `om_struct` | 1 |
 | Бібліотека для Python | той самий рушій, модуль Python `om_struct` | 2 |
@@ -56,6 +57,7 @@
 | Остаточні параметри всіх полів (22 параметри, етап 3) | 290 тис. / 320 тис. / 339 тис. / 370 тис., 0 розбіжностей | 755 тис., 0 розбіжностей |
 | `compute`, `inverse`, `search`, `related` ведуть до методу або поля, які є | усі, крім трьох назв, яких в Odoo справді немає | не перевірялося |
 | Місце кожного визначення вказує на його назву | усі | не перевірялося |
+| Перший і останній рядок кожного визначення, порівняно з `ast` Python, і його текст | 82 тис. / 93 тис. / 100 тис. / 110 тис., 0 розбіжностей | 212 тис., 0 розбіжностей |
 
 Моделі, чию назву обчислює код, не порівнюються: таких 29 / 17 / 17 / 0, майже всі тестові. Для них бібліотека
 відповідає «невідомо», а не «немає». Значення, які обчислює код, у параметрах порівняти теж не можна: їх
@@ -298,17 +300,24 @@ fn show(module: &str) -> Result<(), om_struct::Error> {
 | `Snapshot` | `version()`, `view(назва)`, `view_all()`, `modules()`, `module(назва)`, `module_of(шлях)`, `definition_of("odoo.addons.sale.models.sale_order.SaleOrder")`, `problems()` |
 | `View` | `snapshot()`, `model(назва)`, `models()`, `modules()`, `gaps()`, `fingerprint()` |
 | `ModuleRef` | `name()`, `path()`, `depends()`, `auto_install()`, `unavailability()`, `definitions()` |
-| `DefinitionRef` | `module()` (`None` для класів Odoo), `model()`, `inherit()`, `inherits()`, `class_name()`, `qualified_name()`, `location()`, `members()`, `member(назва)`, `detach()` |
+| `DefinitionRef` | `module()` (`None` для класів Odoo), `model()`, `inherit()`, `inherits()`, `class_name()`, `qualified_name()`, `location()`, `extent()`, `members()`, `member(назва)`, `detach()` |
 | `ModelRef` | `name()`, `kind()`, `declared_by()`, `linearization()`, `inherits()`, `member(назва)`, `field(назва)`, `method(назва)`, `fields()`, `methods()`, `gaps()` |
 | `FieldRef` | `name()`, `model()`, `kind()`, `definitions()`, `delegation()`, `argument(назва)`, `arguments()`, `comodel()`, `related_field()`, `has_unpack()` |
 | `MethodRef` | `name()`, `model()`, `binding()`, `signature()`, `definitions()` |
 | `AttributeRef` | `name()`, `model()`, `definitions()` |
 | `MemberRef` | варіанти `Field`, `Method`, `Attribute`; `name()`, `model()`, `definitions()` |
-| `MemberDefinitionRef` | `name()`, `owner()`, `location()`, `is_implicit()`, `is_computed()`, `content()` |
+| `MemberDefinitionRef` | `name()`, `owner()`, `location()`, `extent()` (`None` для доданих Odoo), `is_implicit()`, `is_computed()`, `content()` |
+| `Extent` | `path()`, `start_line()`, `end_line()`, `text()` |
 | `Gap`, `Problem` | варіанти з даними; `kind()`, `module()`, `path()`, `line()`, текст через `Display` |
 
 - `detach()` дає `Definition`, яке володіє своїм знімком: так клас можна зберегти довше за посилання.
 - `Snapshot` і `View` рівні лише своїм копіям.
+- `location()` це місце **назви**, `extent()` це **цілі рядки** всього визначення: від першого декоратора до останнього
+  оператора. Коментарі над визначенням і після його останнього оператора туди не входять, хвостовий коментар рядка
+  входить. Член, якому дали значення поза тілом класу (`setattr(Rule, 'global', …)`), має рядки цього присвоєння.
+- Тексту файлів бібліотека в пам'яті не тримає: `text()` читає файл, коли його просять. Якщо розмір або час зміни файла
+  вже не ті, що бачив знімок, відповіддю є `Error::ChangedFile`, а не чужі рядки; тоді треба взяти новий знімок.
+  У файлі із синтаксичною помилкою останній рядок це здогад; байти не в UTF-8 замінюються.
 - «Хто визначає модель чи член поза `depends`» не потребує окремих методів: це той самий запит до `view_all()`.
   Останнє в `definitions()` це той, хто ввів член першим.
 - `view_all()` містить усі доступні модулі (5.1), тому `UnavailableModule` не дає. `modules()` віддає лише модулі з
@@ -453,7 +462,7 @@ src/
   syntax/          # єдине місце з `use ruff_*`: текст -> FileFacts, маніфест, значення, назви з кількома значеннями
   project/         # корені, маніфести, версія, порядок модулів, відбиток файлів
   rules.rs         # усі відмінності 17-20
-  snapshot/        # читання в потоках, кеш фактів, обхід імпортів, визначення
+  snapshot/        # читання в потоках, кеш фактів, обхід імпортів, визначення, їхні рядки й текст
   view/            # складання моделі, делегування, злиття аргументів, Gap, відбиток структури
 examples/          # show, dump, changed_signatures
 tests/
@@ -533,7 +542,8 @@ python/            # Cargo.toml, pyproject.toml, src/, python/om_struct/, tests/
 | Модель оголошено вдруге без `_inherit`, коли від першого оголошення вже хтось успадкував | нащадок отримує друге оголошення; в Odoo він лишається з першим |
 | Одне поле під двома назвами (`a = b = fields.Char()`) | є обидва; Odoo лишає останнє |
 | Клас з модуля, якого немає в `depends`, але який імпортовано | читається, проте `Project.fingerprint` змін у ньому не бачить |
-| Файл змінено без зміни розміру й часу | `refresh()` і `Project.fingerprint` зміни не бачать |
+| Файл змінено без зміни розміру й часу | `refresh()`, `Project.fingerprint` і `Extent.text()` зміни не бачать |
+| Властивість із `@x.setter` | `extent()` охоплює лише читання (`@property`), бо це воно визначає член |
 | Вираз із десятків тисяч доданків | розбір може вичерпати стек |
 
 ## 12. Рішення користувача

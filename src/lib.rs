@@ -31,7 +31,7 @@ pub use crate::problem::Problem;
 pub use crate::project::{Project, Unavailability};
 pub use crate::rules::Version;
 pub use crate::snapshot::{
-    Definition, DefinitionRef, MemberDefinitionRef, ModelName, ModuleRef, Snapshot,
+    Definition, DefinitionRef, Extent, MemberDefinitionRef, ModelName, ModuleRef, Snapshot,
 };
 pub use crate::syntax::AutoInstall;
 pub use crate::text::{Location, Name, Span};

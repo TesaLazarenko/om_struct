@@ -14,4 +14,4 @@ dump 18.0 18.0 & second=$!
 dump 19.0 20.0 & third=$!
 dump 20.0 20.0 & fourth=$!
 for job in $first $second $third $fourth; do wait "$job"; done
-OM_STRUCT_ODOO_SOURCES=$sources cargo test --release --test oracle -- --ignored
+OM_STRUCT_ODOO_SOURCES=$sources cargo test --release --test oracle odoo_ -- --ignored

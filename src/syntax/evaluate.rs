@@ -25,11 +25,14 @@ impl<'t> Source<'t> {
         }
     }
 
-    pub(super) fn place(&self, range: TextRange) -> Place {
-        self.lines.place(Span {
-            start: range.start().to_u32(),
-            end: range.end().to_u32(),
-        })
+    /// The place of a name that the statement `whole` declares.
+    pub(super) fn place(&self, name: TextRange, whole: TextRange) -> Place {
+        self.lines.place(span(name), span(whole))
+    }
+
+    /// The line where a range starts, counted from 1.
+    pub(super) fn line(&self, range: TextRange) -> u32 {
+        self.lines.line(range.start().to_u32())
     }
 
     pub(super) fn slice(&self, range: TextRange) -> &'t str {
@@ -46,6 +49,13 @@ impl<'t> Source<'t> {
         } else {
             text.into()
         }
+    }
+}
+
+fn span(range: TextRange) -> Span {
+    Span {
+        start: range.start().to_u32(),
+        end: range.end().to_u32(),
     }
 }
 

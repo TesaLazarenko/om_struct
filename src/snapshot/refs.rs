@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::Snapshot;
 use super::class::{ClassHandle, Member, ModelName};
+use super::extent::Extent;
 use crate::member::MemberContent;
 use crate::project::{Module, Unavailability};
 use crate::syntax::AutoInstall;
@@ -132,6 +133,12 @@ impl<'v> DefinitionRef<'v> {
         self.class.location()
     }
 
+    /// The lines of the class, with its decorators.
+    #[must_use]
+    pub fn extent(&self) -> Extent {
+        self.class.extent(self.class.place)
+    }
+
     /// The members written in the class, in source order, and those that Odoo adds to it.
     pub fn members(&self) -> impl Iterator<Item = MemberDefinitionRef<'v>> + use<'v> {
         let owner = *self;
@@ -198,6 +205,14 @@ impl<'v> MemberDefinitionRef<'v> {
     #[must_use]
     pub fn location(&self) -> Location<'v> {
         Location::new(&self.owner.class.path, self.member.place)
+    }
+
+    /// The lines of the statement that defines the member, with decorators; `None` when Odoo adds
+    /// the member itself.
+    #[must_use]
+    pub fn extent(&self) -> Option<Extent> {
+        let is_written = !self.member.is_implicit;
+        is_written.then(|| self.owner.class.extent(self.member.place))
     }
 
     /// Whether Odoo adds the member itself, so the file does not have it.

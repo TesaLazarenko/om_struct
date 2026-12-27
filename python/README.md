@@ -31,6 +31,27 @@ if order is not None:
 `None` only means "not found". `lookup` tells whether that can be trusted: `ABSENT` is an error of the caller, `UNKNOWN`
 means that something which could define the name was not understood, and `gaps` say what.
 
+## The code of a definition
+
+A class, a field and a method know the lines that they take and can give their text, for example to print it or to pass
+it on. `location` is the place of the name; `extent` is the whole definition with its decorators.
+
+```python
+from om_struct import Model
+
+
+def code(model: Model, name: str) -> str:
+    """Every definition of a member, the one that wins first."""
+    member = model.member(name)
+    extents = [step.extent for step in member.definitions] if member is not None else []
+    # `None` stands for members that Odoo adds itself, such as `create_uid`.
+    return "\n\n".join(f"# {extent}\n{extent.text()}" for extent in extents if extent)
+```
+
+The text keeps its indentation, so it can be found in the file again. `textwrap.dedent` mostly removes it, but not when a
+string in the code has lines without indentation. `text()` reads the file when it is called. If the file is not the one that the snapshot was made from, it raises
+`ChangedFileError`: take a new snapshot.
+
 ## What it does not do
 
 - It does not know types of data; that is the work of a type checker.
