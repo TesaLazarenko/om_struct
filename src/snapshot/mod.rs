@@ -4,6 +4,7 @@ mod build;
 mod cache;
 mod class;
 mod loader;
+mod prefetch;
 mod refs;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +16,7 @@ pub use self::class::ModelName;
 pub(crate) use self::class::{Class, ClassHandle};
 pub(crate) use self::loader::BrokenFile;
 use self::loader::{Loaded, Loader};
+use self::prefetch::prefetch;
 pub use self::refs::{Definition, DefinitionRef, MemberDefinitionRef, ModuleRef};
 use crate::error::Error;
 use crate::problem::Problem;
@@ -37,6 +39,9 @@ pub(crate) struct SnapshotData {
 
 impl Snapshot {
     pub(crate) fn read(layout: &Arc<Layout>, cache: &FileCache<FileFacts>) -> Self {
+        if cache.is_empty() {
+            prefetch(layout, cache);
+        }
         let loaded = Loader::new(layout, cache).load_all();
         Self {
             data: Arc::new(SnapshotData {

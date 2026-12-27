@@ -89,14 +89,20 @@ class Structure:
         return str(structure)
 
     def linearization(self, qualified_name: str) -> list[Definition]:
-        """The classes of the model that the class builds, as its own module sees them."""
+        """The class and what stands below it in its model, as its own module sees that.
+
+        Classes above it are left out: mypy cannot check two classes that inherit each other.
+        """
         module = module_of(qualified_name)
         definition = self.snapshot.definition_of(qualified_name)
         if module is None or definition is None or definition.model is None:
             return []
         view = self.view(module)
         model = view.model(definition.model) if view else None
-        return model.linearization if model else []
+        names = [item.qualified_name for item in model.linearization] if model else []
+        if model is None or qualified_name not in names:
+            return []
+        return model.linearization[names.index(qualified_name) :]
 
 
 class OdooPlugin(Plugin):

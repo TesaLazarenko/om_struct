@@ -48,6 +48,10 @@ impl<T> FileCache<T> {
         Ok(parsed)
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.lock().is_empty()
+    }
+
     fn known(&self, path: &Path, stamp: Stamp) -> Option<Arc<T>> {
         let files = self.lock();
         let (known, parsed) = files.get(path)?;
