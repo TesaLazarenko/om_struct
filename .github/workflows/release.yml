@@ -1,7 +1,7 @@
 # Copyright 2026 Taras Shabaranskyi
 # SPDX-License-Identifier: Apache-2.0
 
-# A tag such as v0.3.3 builds the Python package for all systems and puts the files into a release.
+# A tag such as v0.3.3 builds the Python package for Linux and macOS and puts the files into a release.
 # Started by hand, it only builds and tests: the files stay in the run and no release is made.
 name: Release
 
@@ -36,7 +36,16 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
-      - run: cargo install --locked cargo-about@0.9.3
+      - name: Install cargo-about
+        env:
+          NAME: cargo-about-0.9.3-x86_64-unknown-linux-musl
+          SUM: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/$NAME.tar.gz"
+          echo "$SUM  $NAME.tar.gz" | sha256sum --check
+          tar xzf "$NAME.tar.gz"
+          echo "$RUNNER_TEMP/$NAME" >> "$GITHUB_PATH"
       - name: LICENSE-THIRD-PARTY lists the crates of Cargo.lock
         working-directory: python
         run: |
@@ -63,16 +72,9 @@ jobs:
             runner: macos-15
             targets: aarch64-apple-darwin x86_64-apple-darwin
             options: --target universal2-apple-darwin
-          - name: windows-x86_64
-            runner: windows-2025
-            targets: x86_64-pc-windows-msvc
-            options: --target x86_64-pc-windows-msvc
     defaults:
       run:
-        shell: bash
         working-directory: python
-    env:
-      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,8 +82,6 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
-      - name: Replace links with files, because Windows checks them out as text
-        run: rm LICENSE NOTICE && cp ../LICENSE ../NOTICE .
       - run: rustup toolchain install && rustup target add ${{ matrix.targets }}
       - run: uvx --from "$MATURIN" maturin build --release --locked --out dist ${{ matrix.options }}
       - name: Test on the oldest and the newest Python

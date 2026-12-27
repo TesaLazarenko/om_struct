@@ -24,14 +24,12 @@
 | Linux, Intel або AMD | `manylinux_2_17_x86_64.whl` |
 | Linux, ARM | `manylinux_2_17_aarch64.whl` |
 | macOS, Apple Silicon та Intel | `universal2.whl` |
-| Windows, Intel або AMD | `win_amd64.whl` |
 
 ```bash
 pip install ./завантажений-файл.whl
 ```
 
-Для інших систем, зокрема Alpine, пакет треба зібрати, і для цього потрібен [Rust](https://rustup.rs). З клону
-репозиторію:
+Для Alpine Linux пакет треба зібрати, і для цього потрібен [Rust](https://rustup.rs). З клону репозиторію:
 
 ```bash
 pip install ./python

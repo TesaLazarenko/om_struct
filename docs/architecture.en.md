@@ -80,7 +80,7 @@ What cannot be compared:
 What has not been checked:
 
 - OCA for 17.0 and 20.0; for 18.0 only the repository `web`. Enterprise has not been checked at all.
-- Windows, macOS, a cold disk and intermediate versions `saas~…`.
+- macOS, a cold disk and intermediate versions `saas~…`.
 
 ## 4. Layers
 

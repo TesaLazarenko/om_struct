@@ -54,7 +54,7 @@ The first line is the definition that is called. Each next one is reached throug
 ## Python
 
 Python 3.10 or newer is required. [Releases](https://github.com/TesaLazarenko/om_struct/releases) after `v0.3.2` have ready packages
-for Linux, macOS and Windows; you can also build the package from a clone, which needs Rust:
+for Linux and macOS; you can also build the package from a clone, which needs Rust:
 
 ```bash
 pip install ./python
@@ -156,7 +156,8 @@ classes, fields, signatures of methods, parameters of fields and lines in files.
 OCA for 19.0. There are no differences apart from a few named exceptions; the numbers are in the
 [architecture](docs/architecture.en.md#3-how-it-is-checked).
 
-All of this ran on Linux. The library has not been tried on Windows and macOS yet.
+The comparison with the real Odoo runs on Linux, the tests of the Python package also on macOS. Windows is not
+supported.
 
 ## Documentation
 
@@ -183,7 +184,7 @@ cd python && uv run pytest
 1. Raise `version` in `Cargo.toml` and commit it together with `Cargo.lock`.
 2. Make a tag with the same version, for example `v0.3.3`, and push it.
 
-GitHub Actions checks the code, builds the Python packages for all systems, runs the tests on them and adds them to a new
+GitHub Actions checks the code, builds the Python packages for Linux and macOS, runs the tests on them and adds them to a new
 release. If anything fails, there is no release. To try the build without a release, open the tab Actions: Release → Run
 workflow.
 

@@ -24,13 +24,12 @@ Python 3.10 or newer is required. One file suits all these versions of Python, s
 | Linux, Intel or AMD | `manylinux_2_17_x86_64.whl` |
 | Linux, ARM | `manylinux_2_17_aarch64.whl` |
 | macOS, Apple Silicon and Intel | `universal2.whl` |
-| Windows, Intel or AMD | `win_amd64.whl` |
 
 ```bash
 pip install ./downloaded-file.whl
 ```
 
-On other systems, Alpine included, the package has to be built, which needs [Rust](https://rustup.rs). From a clone of
+On Alpine Linux the package has to be built, which needs [Rust](https://rustup.rs). From a clone of
 the repository:
 
 ```bash
