@@ -266,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "om_struct"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "ruff_python_ast",
  "ruff_python_parser",
@@ -277,7 +277,7 @@ dependencies = [
 
 [[package]]
 name = "om_struct_python"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "om_struct",
  "pyo3",
