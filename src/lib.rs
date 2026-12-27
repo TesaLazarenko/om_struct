@@ -38,3 +38,8 @@ pub use crate::value::{Argument, Value};
 pub use crate::view::{
     AttributeRef, Delegation, FieldRef, MemberRef, MethodRef, ModelKind, ModelRef, View,
 };
+
+/// Compiles the example of the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
