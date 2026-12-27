@@ -10,9 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-pub(crate) use self::cache::FactsCache;
-pub(crate) use self::class::ClassHandle;
+pub(crate) use self::cache::{FileCache, Stamp};
 pub use self::class::ModelName;
+pub(crate) use self::class::{Class, ClassHandle};
 pub(crate) use self::loader::BrokenFile;
 use self::loader::{Loaded, Loader};
 pub use self::refs::{DefinitionRef, MemberDefinitionRef, ModuleRef};
@@ -20,6 +20,7 @@ use crate::error::Error;
 use crate::problem::Problem;
 use crate::project::{Layout, real_path};
 use crate::rules::Version;
+use crate::syntax::FileFacts;
 use crate::view::View;
 
 /// The definitions of all modules at one moment. Cloning is cheap.
@@ -35,7 +36,7 @@ pub(crate) struct SnapshotData {
 }
 
 impl Snapshot {
-    pub(crate) fn read(layout: &Arc<Layout>, cache: &FactsCache) -> Self {
+    pub(crate) fn read(layout: &Arc<Layout>, cache: &FileCache<FileFacts>) -> Self {
         let loaded = Loader::new(layout, cache).load_all();
         Self {
             data: Arc::new(SnapshotData {
@@ -62,18 +63,7 @@ impl Snapshot {
     /// When the module does not exist or its manifest cannot be read.
     pub fn view(&self, module: &str) -> Result<View, Error> {
         let layout = &self.data.layout;
-        if let Some(broken) = layout.unreadable.get(module) {
-            return Err(Error::UnreadableManifest {
-                path: broken.path.clone(),
-                line: broken.problem.line,
-                message: broken.problem.message.clone(),
-            });
-        }
-        let Some((name, _)) = layout.modules.get_key_value(module) else {
-            return Err(Error::UnknownModule {
-                name: module.into(),
-            });
-        };
+        let name = &layout.readable(module)?.name;
         Ok(View::new(self.clone(), &layout.closure(name), Some(name)))
     }
 

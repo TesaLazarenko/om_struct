@@ -1,6 +1,7 @@
 //! What a class body holds: fields, methods and other attributes.
 
 use std::fmt;
+use std::sync::Arc;
 
 use crate::snapshot::ClassHandle;
 use crate::text::Name;
@@ -191,7 +192,7 @@ pub enum MemberContent {
     /// A field of a model.
     Field(FieldFacts),
     /// A `def`.
-    Method(MethodFacts),
+    Method(Arc<MethodFacts>),
     /// Any other assignment, also of a function: `_other = _method`.
     Attribute,
 }

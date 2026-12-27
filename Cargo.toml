@@ -13,6 +13,7 @@ exclude = ["/docs", "/python", "/tests", "/.sources"]
 ruff_python_ast = "0.0.25"
 ruff_python_parser = { version = "0.0.25", features = ["stacker"] }
 ruff_text_size = "0.0.25"
+rustc-hash = "2.1"
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -1,6 +1,6 @@
 //! Turns the facts of a class into a class with resolved bases, fields and model.
 
-use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::class::{Class, ClassHandle, Member, Members, ModelName};
 use super::loader::{FileContext, Loader};
@@ -10,6 +10,7 @@ use crate::rules::{ImplicitField, WrittenModel};
 use crate::syntax::{CallFacts, ClassFacts, WrittenContent};
 use crate::text::Name;
 use crate::value::{Argument, Value};
+use rustc_hash::FxHashMap;
 
 /// Bases that add nothing to a model.
 const BASES_WITHOUT_MEMBERS: [&str; 5] = [
@@ -51,7 +52,7 @@ impl Loader<'_> {
             unresolved: bases.unresolved,
             has_conflict: bases.has_conflict,
             has_runtime_members: file.module.is_some() && facts.has_runtime_members,
-            attributes: facts.attributes.clone(),
+            attributes: Arc::clone(&facts.attributes),
             model: ModelName::NotAModel,
             inherit: Some(Vec::new()),
             inherits: Some(Vec::new()),
@@ -108,10 +109,10 @@ impl Loader<'_> {
         class: &mut Class,
         is_model: bool,
     ) {
-        let mut known: HashMap<&Name, Option<FieldClass>> = HashMap::new();
+        let mut known: FxHashMap<&Name, Option<FieldClass>> = FxHashMap::default();
         for written in &facts.members {
             let content = match &written.content {
-                WrittenContent::Method(method) => MemberContent::Method(method.clone()),
+                WrittenContent::Method(method) => MemberContent::Method(Arc::clone(method)),
                 WrittenContent::Call(call) if is_model => {
                     let field_class = known
                         .entry(&call.callee)

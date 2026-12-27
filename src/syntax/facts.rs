@@ -1,6 +1,7 @@
 //! What one file says, without anything learnt from other files or from the version of Odoo.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::member::MethodFacts;
 use crate::text::{Name, Place};
@@ -55,7 +56,7 @@ pub(crate) struct ClassFacts {
     /// Texts of base classes, dotted names where possible.
     pub(crate) bases: Vec<Name>,
     /// Values of the attributes that build a model.
-    pub(crate) attributes: BTreeMap<Name, Value>,
+    pub(crate) attributes: Arc<BTreeMap<Name, Value>>,
     pub(crate) members: Vec<WrittenMember>,
     /// Whether code adds members with computed names.
     pub(crate) has_runtime_members: bool,
@@ -71,7 +72,7 @@ pub(crate) struct WrittenMember {
 
 #[derive(Clone, Debug)]
 pub(crate) enum WrittenContent {
-    Method(MethodFacts),
+    Method(Arc<MethodFacts>),
     /// A call of a dotted name; whether it is a field is known after imports are resolved.
     Call(CallFacts),
     Attribute,
@@ -94,7 +95,7 @@ pub(crate) struct ManifestFacts {
 }
 
 /// When Odoo installs a module by itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum AutoInstall {
     /// Never.
     No,

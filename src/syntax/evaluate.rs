@@ -1,9 +1,8 @@
 //! Expressions to values and texts.
 
-use std::collections::HashMap;
-
 use ruff_python_ast::{Expr, ExprCall, ExprDict, Number, Operator, UnaryOp};
 use ruff_text_size::{Ranged, TextRange};
+use rustc_hash::FxHashMap;
 
 use super::facts::CallFacts;
 use crate::text::{LineIndex, Name, Place, Span};
@@ -53,8 +52,8 @@ impl<'t> Source<'t> {
 /// Names with known values: those of a class body, then those of its module.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Scope<'s> {
-    pub(super) body: Option<&'s HashMap<Name, Value>>,
-    pub(super) module: Option<&'s HashMap<Name, Value>>,
+    pub(super) body: Option<&'s FxHashMap<Name, Value>>,
+    pub(super) module: Option<&'s FxHashMap<Name, Value>>,
 }
 
 impl<'s> Scope<'s> {

@@ -1,11 +1,12 @@
 //! The C3 algorithm that Python uses for the order of base classes.
 
-use std::collections::HashMap;
 use std::hash::Hash;
+
+use rustc_hash::FxHashMap;
 
 /// Merges the orders of the bases and the list of the bases; `None` when no order fits them all.
 pub(crate) fn merge<T: Clone + Eq + Hash>(sequences: Vec<Vec<T>>) -> Option<Vec<T>> {
-    let mut blocked: HashMap<T, usize> = HashMap::new();
+    let mut blocked: FxHashMap<T, usize> = FxHashMap::default();
     for item in sequences
         .iter()
         .flat_map(|sequence| sequence.iter().skip(1))

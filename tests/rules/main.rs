@@ -4,6 +4,7 @@ mod arguments;
 mod classes;
 mod delegation;
 mod files;
+mod fingerprints;
 mod members;
 mod modules;
 mod sources;

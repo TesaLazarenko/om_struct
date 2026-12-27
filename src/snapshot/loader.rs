@@ -1,15 +1,16 @@
 //! Follows imports as Python does, because they decide which classes exist and in what order.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::cache::FactsCache;
+use super::cache::{FileCache, Stamp, read_facts};
 use super::class::ClassHandle;
 use crate::project::Layout;
-use crate::syntax::{Breakage, Statement, mentioned_models};
+use crate::syntax::{Breakage, FileFacts, Statement, mentioned_models};
 use crate::text::Name;
+use rustc_hash::FxHashMap;
 
 /// Longer chains of re-exports are taken for a loop.
 const MAX_REEXPORTS: usize = 32;
@@ -57,23 +58,30 @@ pub(super) struct FileContext {
 }
 
 enum Source {
-    File { path: PathBuf, is_package: bool },
+    File {
+        path: PathBuf,
+        stamp: Stamp,
+        is_package: bool,
+    },
     Folder,
 }
 
 pub(super) struct Loader<'l> {
     pub(super) layout: &'l Layout,
-    cache: &'l FactsCache,
-    namespaces: HashMap<Name, HashMap<Name, Binding>>,
+    cache: &'l FileCache<FileFacts>,
+    namespaces: FxHashMap<Name, FxHashMap<Name, Binding>>,
+    /// Whether modules that were only named, not run, have a file.
+    existing: FxHashMap<Name, bool>,
     pub(super) loaded: Loaded,
 }
 
 impl<'l> Loader<'l> {
-    pub(super) fn new(layout: &'l Layout, cache: &'l FactsCache) -> Self {
+    pub(super) fn new(layout: &'l Layout, cache: &'l FileCache<FileFacts>) -> Self {
         Self {
             layout,
             cache,
-            namespaces: HashMap::new(),
+            namespaces: FxHashMap::default(),
+            existing: FxHashMap::default(),
             loaded: Loaded::default(),
         }
     }
@@ -141,7 +149,9 @@ impl<'l> Loader<'l> {
                 Some(next) if next != current => next,
                 _ => {
                     let child: Name = format!("{module}.{name}").into();
-                    self.source(&child)?;
+                    if !self.exists(&child) {
+                        return None;
+                    }
                     Binding::Module(child)
                 }
             };
@@ -149,21 +159,35 @@ impl<'l> Loader<'l> {
         None
     }
 
+    fn exists(&mut self, dotted: &Name) -> bool {
+        if self.namespaces.contains_key(dotted) {
+            return true;
+        }
+        if let Some(exists) = self.existing.get(dotted) {
+            return *exists;
+        }
+        let exists = self.source(dotted).is_some();
+        self.existing.insert(dotted.clone(), exists);
+        exists
+    }
+
     fn source(&self, dotted: &str) -> Option<Source> {
         let path = self.path(dotted)?;
         let package = path.join("__init__.py");
-        if package.is_file() {
+        if let Some(stamp) = Stamp::of(&package) {
             return Some(Source::File {
                 path: package,
+                stamp,
                 is_package: true,
             });
         }
         let mut file = path.clone().into_os_string();
         file.push(".py");
         let file = PathBuf::from(file);
-        if file.is_file() {
+        if let Some(stamp) = Stamp::of(&file) {
             return Some(Source::File {
                 path: file,
+                stamp,
                 is_package: false,
             });
         }
@@ -214,11 +238,16 @@ impl<'l> Loader<'l> {
         let Some(source) = self.source(dotted) else {
             return false;
         };
-        self.namespaces.insert(dotted.clone(), HashMap::new());
-        let Source::File { path, is_package } = source else {
+        self.namespaces.insert(dotted.clone(), FxHashMap::default());
+        let Source::File {
+            path,
+            stamp,
+            is_package,
+        } = source
+        else {
             return true;
         };
-        let facts = self.cache.read(&path);
+        let facts = read_facts(self.cache, &path, stamp);
         let module = dotted
             .strip_prefix("odoo.addons.")
             .and_then(|rest| rest.split('.').next());

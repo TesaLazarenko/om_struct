@@ -1,6 +1,6 @@
 //! Classes after their imports are resolved. They do not depend on a view.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
@@ -10,6 +10,7 @@ use std::sync::Arc;
 use crate::member::MemberContent;
 use crate::text::{Location, Name, Place};
 use crate::value::Value;
+use rustc_hash::FxHashMap;
 
 /// The model that a class builds.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -40,7 +41,7 @@ pub(crate) struct Class {
     pub(crate) unresolved: Vec<Name>,
     pub(crate) has_conflict: bool,
     pub(crate) has_runtime_members: bool,
-    pub(crate) attributes: BTreeMap<Name, Value>,
+    pub(crate) attributes: Arc<BTreeMap<Name, Value>>,
     pub(crate) model: ModelName,
     /// `_inherit`; `None` when it is computed.
     pub(crate) inherit: Option<Vec<Name>>,
@@ -62,7 +63,7 @@ pub(crate) struct Member {
 #[derive(Debug, Default)]
 pub(crate) struct Members {
     items: Vec<Member>,
-    positions: HashMap<Name, usize>,
+    positions: FxHashMap<Name, usize>,
 }
 
 impl Members {

@@ -1,9 +1,8 @@
 //! Statements of a module.
 
-use std::collections::HashMap;
-
 use ruff_python_ast::{Expr, ExprCall, Stmt, StmtAssign, StmtIf, StmtImport, StmtImportFrom};
 use ruff_text_size::Ranged;
+use rustc_hash::FxHashMap;
 
 use super::class::{class_facts, content_of};
 use super::evaluate::{Scope, Source, dotted_name, evaluate};
@@ -14,9 +13,9 @@ use crate::value::Value;
 pub(super) fn statements(source: &Source<'_>, body: &[Stmt]) -> Vec<Statement> {
     let mut module = ModuleBody {
         source,
-        names: HashMap::new(),
-        contents: HashMap::new(),
-        classes: HashMap::new(),
+        names: FxHashMap::default(),
+        contents: FxHashMap::default(),
+        classes: FxHashMap::default(),
         statements: Vec::new(),
     };
     module.collect(body);
@@ -25,11 +24,11 @@ pub(super) fn statements(source: &Source<'_>, body: &[Stmt]) -> Vec<Statement> {
 
 struct ModuleBody<'s, 't> {
     source: &'s Source<'t>,
-    names: HashMap<Name, Value>,
+    names: FxHashMap<Name, Value>,
     /// What an assigned name would be as a member: `setattr(Model, 'x', name)`.
-    contents: HashMap<Name, WrittenContent>,
+    contents: FxHashMap<Name, WrittenContent>,
     /// Positions of classes in `statements`.
-    classes: HashMap<Name, usize>,
+    classes: FxHashMap<Name, usize>,
     statements: Vec<Statement>,
 }
 

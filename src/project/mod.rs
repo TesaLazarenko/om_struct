@@ -1,5 +1,6 @@
 //! Directories, manifests and the version of Odoo.
 
+mod fingerprint;
 mod modules;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,8 +15,8 @@ use self::modules::{load_order, mark_unavailable};
 use crate::error::Error;
 use crate::problem::Problem;
 use crate::rules::Version;
-use crate::snapshot::{FactsCache, Snapshot};
-use crate::syntax::{SyntaxProblem, parse_manifest, parse_series};
+use crate::snapshot::{FileCache, Snapshot, Stamp};
+use crate::syntax::{FileFacts, ManifestFacts, SyntaxProblem, parse_manifest, parse_series};
 use crate::text::Name;
 
 /// Sources of Odoo together with directories of modules.
@@ -25,8 +26,17 @@ use crate::text::Name;
 pub struct Project {
     addons: Vec<PathBuf>,
     layout: Arc<Layout>,
-    cache: Arc<FactsCache>,
+    caches: Arc<Caches>,
 }
+
+#[derive(Debug, Default)]
+struct Caches {
+    manifests: ManifestCache,
+    files: FileCache<FileFacts>,
+}
+
+/// Manifests of modules, or why they are not readable.
+type ManifestCache = FileCache<Result<ManifestFacts, SyntaxProblem>>;
 
 /// What the manifests say.
 #[derive(Debug)]
@@ -66,11 +76,12 @@ impl Project {
             .into_iter()
             .map(|path| path.as_ref().to_owned())
             .collect();
-        let layout = Layout::read(odoo.as_ref(), &addons)?;
+        let caches = Caches::default();
+        let layout = Layout::read(odoo.as_ref(), &addons, &caches.manifests)?;
         Ok(Self {
             addons,
             layout: Arc::new(layout),
-            cache: Arc::default(),
+            caches: Arc::new(caches),
         })
     }
 
@@ -84,7 +95,25 @@ impl Project {
     /// this project are not parsed again.
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
-        Snapshot::read(&self.layout, &self.cache)
+        Snapshot::read(&self.layout, &self.caches.files)
+    }
+
+    /// A value that changes when a Python file of the module, of its dependencies or of Odoo
+    /// itself changes, appears or disappears. Only names, sizes and times of files are looked at,
+    /// so it is much cheaper than a snapshot.
+    ///
+    /// Manifests count as they were when the project was opened or refreshed. The value may be
+    /// stored and compared with the one of another process that uses the same version of the
+    /// library.
+    ///
+    /// # Errors
+    ///
+    /// The same as for [`Snapshot::view`].
+    pub fn fingerprint(&self, module: &str) -> Result<u64, Error> {
+        let module = self.layout.readable(module)?;
+        Ok(self
+            .layout
+            .files_fingerprint(&self.layout.closure(&module.name)))
     }
 
     /// Reads the manifests again, so that the next snapshot sees new and removed modules.
@@ -93,17 +122,21 @@ impl Project {
     ///
     /// The same as for [`Project::open`]; the project stays as it was.
     pub fn refresh(&mut self) -> Result<(), Error> {
-        self.layout = Arc::new(Layout::read(&self.layout.odoo, &self.addons)?);
+        let layout = Layout::read(&self.layout.odoo, &self.addons, &self.caches.manifests)?;
+        self.layout = Arc::new(layout);
         Ok(())
     }
 }
 
 impl Layout {
-    fn read(odoo: &Path, addons: &[PathBuf]) -> Result<Self, Error> {
+    fn read(odoo: &Path, addons: &[PathBuf], cache: &ManifestCache) -> Result<Self, Error> {
         let version = read_version(odoo)?;
         let mut scan = Scan {
             version,
-            ..Scan::default()
+            cache,
+            modules: BTreeMap::new(),
+            unreadable: BTreeMap::new(),
+            problems: Vec::new(),
         };
         for root in roots(odoo, addons) {
             scan.root(&root)?;
@@ -124,6 +157,19 @@ impl Layout {
             unreadable: scan.unreadable,
             problems: scan.problems,
         })
+    }
+
+    /// The module with this name.
+    pub(crate) fn readable(&self, name: &str) -> Result<&Module, Error> {
+        if let Some(broken) = self.unreadable.get(name) {
+            return Err(Error::UnreadableManifest {
+                path: broken.path.clone(),
+                line: broken.problem.line,
+                message: broken.problem.message.clone(),
+            });
+        }
+        let unknown = || Error::UnknownModule { name: name.into() };
+        self.modules.get(name).ok_or_else(unknown)
     }
 
     /// Why a module is not loaded; `None` when it is.
@@ -184,25 +230,15 @@ pub(crate) fn real_path(path: &Path) -> PathBuf {
 }
 
 #[derive(Debug)]
-struct Scan {
+struct Scan<'c> {
     version: Version,
+    cache: &'c ManifestCache,
     modules: BTreeMap<Name, Module>,
     unreadable: BTreeMap<Name, UnreadableManifest>,
     problems: Vec<Problem>,
 }
 
-impl Default for Scan {
-    fn default() -> Self {
-        Self {
-            version: Version::V20,
-            modules: BTreeMap::new(),
-            unreadable: BTreeMap::new(),
-            problems: Vec::new(),
-        }
-    }
-}
-
-impl Scan {
+impl Scan<'_> {
     fn root(&mut self, root: &Path) -> Result<(), Error> {
         let unreadable = |error: io::Error| Error::UnreadableDirectory {
             path: root.to_owned(),
@@ -223,9 +259,9 @@ impl Scan {
     fn module(&mut self, root: &Path, name: Name) {
         let path = root.join(&*name);
         let manifest = path.join("__manifest__.py");
-        if !manifest.is_file() {
+        let Some(stamp) = Stamp::of(&manifest) else {
             return;
-        }
+        };
         if let Some(used) = self.used_path(&name) {
             self.problems.push(Problem::DuplicateModule {
                 name,
@@ -234,7 +270,7 @@ impl Scan {
             });
             return;
         }
-        match read_manifest(&manifest) {
+        match self.manifest(&manifest, stamp) {
             Ok(mut facts) => {
                 if facts.depends.is_empty()
                     && &*name != "base"
@@ -269,6 +305,15 @@ impl Scan {
         }
     }
 
+    fn manifest(&self, path: &Path, stamp: Stamp) -> Result<ManifestFacts, SyntaxProblem> {
+        let read = self.cache.read(path, stamp, read_manifest);
+        let manifest = read.map_err(|error| SyntaxProblem {
+            line: 1,
+            message: error.to_string().into(),
+        })?;
+        (*manifest).clone()
+    }
+
     fn used_path(&self, name: &str) -> Option<PathBuf> {
         let readable = self
             .modules
@@ -293,11 +338,7 @@ impl Scan {
     }
 }
 
-fn read_manifest(path: &Path) -> Result<crate::syntax::ManifestFacts, SyntaxProblem> {
-    let bytes = fs::read(path).map_err(|error| SyntaxProblem {
-        line: 1,
-        message: error.to_string().into(),
-    })?;
+fn read_manifest(bytes: Vec<u8>) -> Result<ManifestFacts, SyntaxProblem> {
     let text = String::from_utf8(bytes).map_err(|_| SyntaxProblem {
         line: 1,
         message: "the file is not UTF-8".into(),

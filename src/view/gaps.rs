@@ -1,12 +1,13 @@
 //! Which models each gap touches.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use super::Registry;
 use crate::gap::Gap;
 use crate::project::Unavailability;
 use crate::snapshot::{BrokenFile, SnapshotData};
 use crate::text::Name;
+use rustc_hash::FxHashMap;
 
 /// Adds the gaps of modules and files and passes the gaps of models to their heirs.
 pub(super) fn spread(
@@ -91,7 +92,7 @@ fn add_missing_delegations(registry: &mut Registry) {
 
 /// Every model gets the gaps of the models it inherits from, directly or not.
 fn pass_to_heirs(registry: &mut Registry) {
-    let mut heirs: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut heirs: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
     for (position, model) in registry.models.iter().enumerate() {
         let delegated = model
             .inherits
@@ -122,7 +123,7 @@ fn pass_to_heirs(registry: &mut Registry) {
     }
 }
 
-fn reachable(source: usize, heirs: &HashMap<usize, Vec<usize>>) -> BTreeSet<usize> {
+fn reachable(source: usize, heirs: &FxHashMap<usize, Vec<usize>>) -> BTreeSet<usize> {
     let mut found = BTreeSet::new();
     let mut waiting = vec![source];
     while let Some(position) = waiting.pop() {

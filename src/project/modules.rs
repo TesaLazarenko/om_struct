@@ -1,6 +1,6 @@
 //! Which modules exist, which of them Odoo can load and in what order.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -8,6 +8,7 @@ use std::sync::Arc;
 use crate::rules::Version;
 use crate::syntax::ManifestFacts;
 use crate::text::Name;
+use rustc_hash::FxHashMap;
 
 /// A module with a readable manifest.
 #[derive(Debug)]
@@ -63,7 +64,7 @@ pub(crate) fn mark_unavailable(
         modules,
         unreadable,
         version,
-        known: HashMap::new(),
+        known: FxHashMap::default(),
     };
     let names: Vec<_> = search.modules.keys().cloned().collect();
     for name in &names {
@@ -79,7 +80,7 @@ struct Availability<'m> {
     modules: &'m BTreeMap<Name, Module>,
     unreadable: &'m BTreeSet<Name>,
     version: Version,
-    known: HashMap<Name, Option<Unavailability>>,
+    known: FxHashMap<Name, Option<Unavailability>>,
 }
 
 impl Availability<'_> {
@@ -147,7 +148,7 @@ pub(crate) fn load_order(modules: &BTreeMap<Name, Module>, version: Version) -> 
     let mut search = LoadOrder {
         modules,
         version,
-        keys: HashMap::new(),
+        keys: FxHashMap::default(),
     };
     let mut order: Vec<_> = modules
         .keys()
@@ -163,7 +164,7 @@ type LoadKey = (bool, usize, String);
 struct LoadOrder<'m> {
     modules: &'m BTreeMap<Name, Module>,
     version: Version,
-    keys: HashMap<Name, LoadKey>,
+    keys: FxHashMap<Name, LoadKey>,
 }
 
 impl LoadOrder<'_> {

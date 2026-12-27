@@ -2,6 +2,7 @@
 
 mod arguments;
 mod assemble;
+mod fingerprint;
 mod gaps;
 mod refs;
 mod selection;

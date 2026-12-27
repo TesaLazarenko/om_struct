@@ -1,12 +1,13 @@
 //! Class bodies.
 
-use std::collections::HashMap;
+use std::sync::Arc;
 
 use ruff_python_ast::visitor::{Visitor, walk_expr};
 use ruff_python_ast::{
     self as ast, Expr, Stmt, StmtAnnAssign, StmtAssign, StmtClassDef, StmtFunctionDef,
 };
 use ruff_text_size::Ranged;
+use rustc_hash::FxHashMap;
 
 use super::evaluate::{Scope, Source, call_facts, dotted_name, evaluate};
 use super::facts::{ClassFacts, WrittenContent, WrittenMember};
@@ -35,13 +36,13 @@ const KEPT_ATTRIBUTES: [&str; 14] = [
 pub(super) fn class_facts(
     source: &Source<'_>,
     class: &StmtClassDef,
-    module_names: &HashMap<Name, Value>,
+    module_names: &FxHashMap<Name, Value>,
 ) -> ClassFacts {
     let mut body = ClassBody {
         source,
         class_name: class.name.as_str(),
         module_names,
-        names: HashMap::new(),
+        names: FxHashMap::default(),
         members: Vec::new(),
     };
     body.collect(&class.body);
@@ -54,7 +55,7 @@ pub(super) fn class_facts(
         name: class.name.as_str().into(),
         place: source.place(class.name.range()),
         bases: bases.map(|base| base_name(source, base)).collect(),
-        attributes,
+        attributes: Arc::new(attributes),
         members: body.members,
         has_runtime_members: sets_own_members(source, class),
     }
@@ -81,8 +82,8 @@ fn mangled(class_name: &str, name: &str) -> Name {
 struct ClassBody<'s, 't> {
     source: &'s Source<'t>,
     class_name: &'s str,
-    module_names: &'s HashMap<Name, Value>,
-    names: HashMap<Name, Value>,
+    module_names: &'s FxHashMap<Name, Value>,
+    names: FxHashMap<Name, Value>,
     members: Vec<WrittenMember>,
 }
 
@@ -168,7 +169,11 @@ impl ClassBody<'_, '_> {
             .insert(name.into(), Value::Computed("def".into()));
         if !is_property_accessor(function) {
             let facts = method_facts(self.source, function);
-            self.push(name, function.name.range(), WrittenContent::Method(facts));
+            self.push(
+                name,
+                function.name.range(),
+                WrittenContent::Method(facts.into()),
+            );
         }
     }
 }
