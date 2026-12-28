@@ -4,63 +4,15 @@
 //! Expressions to values and texts.
 
 use ruff_python_ast::{Expr, ExprCall, ExprDict, Number, Operator, UnaryOp};
-use ruff_text_size::{Ranged, TextRange};
 use rustc_hash::FxHashMap;
 
 use super::facts::CallFacts;
-use crate::text::{LineIndex, Name, Place, Span};
+use super::source_text::SourceText;
+use crate::text::Name;
 use crate::value::{Argument, Value};
 
 /// Deeper expressions are left as text, so that no source can exhaust the stack.
 pub(super) const MAX_DEPTH: u32 = 100;
-
-/// The text of a file with its line index.
-pub(super) struct Source<'t> {
-    text: &'t str,
-    lines: LineIndex,
-}
-
-impl<'t> Source<'t> {
-    pub(super) fn new(text: &'t str) -> Self {
-        Self {
-            text,
-            lines: LineIndex::new(text),
-        }
-    }
-
-    /// The place of a name that the statement `whole` declares.
-    pub(super) fn place(&self, name: TextRange, whole: TextRange) -> Place {
-        self.lines.place(span(name), span(whole))
-    }
-
-    /// The line where a range starts, counted from 1.
-    pub(super) fn line(&self, range: TextRange) -> u32 {
-        self.lines.line(range.start().to_u32())
-    }
-
-    pub(super) fn slice(&self, range: TextRange) -> &'t str {
-        self.text
-            .get(range.start().to_usize()..range.end().to_usize())
-            .unwrap_or_default()
-    }
-
-    /// The source of an expression on one line.
-    pub(super) fn expression(&self, expression: &Expr) -> Name {
-        let text = self.slice(expression.range());
-        if text.contains('\n') {
-            text.split_whitespace().collect::<Vec<_>>().join(" ").into()
-        } else {
-            text.into()
-        }
-    }
-}
-
-fn span(range: TextRange) -> Span {
-    Span {
-        start: range.start().to_u32(),
-        end: range.end().to_u32(),
-    }
-}
 
 /// Names with known values: those of a class body, then those of its module.
 #[derive(Clone, Copy, Default)]
@@ -77,23 +29,7 @@ impl<'s> Scope<'s> {
     }
 }
 
-/// `a.b.c` as a string, if the expression is a dotted name.
-pub(super) fn dotted_name(expression: &Expr) -> Option<Name> {
-    let mut parts = Vec::new();
-    let mut current = expression;
-    while let Expr::Attribute(attribute) = current {
-        parts.push(attribute.attr.as_str());
-        current = &attribute.value;
-    }
-    let Expr::Name(name) = current else {
-        return None;
-    };
-    parts.push(name.id.as_str());
-    parts.reverse();
-    Some(parts.join(".").into())
-}
-
-pub(super) fn evaluate(source: &Source<'_>, expression: &Expr, scope: Scope<'_>) -> Value {
+pub(super) fn evaluate(source: &SourceText<'_>, expression: &Expr, scope: Scope<'_>) -> Value {
     let evaluator = Evaluator {
         source,
         scope,
@@ -103,7 +39,7 @@ pub(super) fn evaluate(source: &Source<'_>, expression: &Expr, scope: Scope<'_>)
 }
 
 /// The value in a file that is not run but read by `ast.literal_eval`: it refuses `*`.
-pub(super) fn evaluate_literal(source: &Source<'_>, expression: &Expr) -> Value {
+pub(super) fn evaluate_literal(source: &SourceText<'_>, expression: &Expr) -> Value {
     let evaluator = Evaluator {
         source,
         scope: Scope::default(),
@@ -114,11 +50,29 @@ pub(super) fn evaluate_literal(source: &Source<'_>, expression: &Expr) -> Value 
 
 /// The facts of a call of a dotted name; `None` for calls of anything else.
 pub(super) fn call_facts(
-    source: &Source<'_>,
+    source: &SourceText<'_>,
     call: &ExprCall,
     scope: Scope<'_>,
 ) -> Option<CallFacts> {
-    let callee = dotted_name(&call.func)?;
+    let callee = source.dotted_name(&call.func)?;
+    let (arguments, has_unpack) = arguments(source, call, scope);
+    let names = arguments
+        .iter()
+        .flat_map(|argument| argument.value.computed_names());
+    Some(CallFacts {
+        callee,
+        outer: names.collect(),
+        arguments: arguments.into(),
+        has_unpack,
+    })
+}
+
+/// The arguments of a call and whether `*` or `**` hides some more.
+pub(super) fn arguments(
+    source: &SourceText<'_>,
+    call: &ExprCall,
+    scope: Scope<'_>,
+) -> (Vec<Argument>, bool) {
     let positional = call.arguments.args.iter();
     let mut has_unpack = positional.clone().any(Expr::is_starred_expr);
     let positional = positional
@@ -131,7 +85,7 @@ pub(super) fn call_facts(
     for keyword in &call.arguments.keywords {
         let value = evaluate(source, &keyword.value, scope);
         if let Some(name) = &keyword.arg {
-            let name = Some(name.as_str().into());
+            let name = Some(source.name(name.as_str()));
             arguments.push(Argument { name, value });
         } else if let Some(unpacked) = named_arguments(value) {
             arguments.extend(unpacked);
@@ -139,15 +93,7 @@ pub(super) fn call_facts(
             has_unpack = true;
         }
     }
-    let names = arguments
-        .iter()
-        .flat_map(|argument| argument.value.computed_names());
-    Some(CallFacts {
-        callee,
-        outer: names.collect(),
-        arguments,
-        has_unpack,
-    })
+    (arguments, has_unpack)
 }
 
 /// The arguments that `**{'name': value}` passes, if the dictionary is known.
@@ -163,7 +109,7 @@ fn named_arguments(value: Value) -> Option<Vec<Argument>> {
 }
 
 struct Evaluator<'s, 't> {
-    source: &'s Source<'t>,
+    source: &'s SourceText<'t>,
     scope: Scope<'s>,
     /// Whether `*` in a list is followed.
     unpacks: bool,
@@ -177,7 +123,7 @@ impl Evaluator<'_, '_> {
         match expression {
             Expr::NoneLiteral(_) => Value::None,
             Expr::BooleanLiteral(literal) => Value::Bool(literal.value),
-            Expr::StringLiteral(literal) => Value::Str(literal.value.to_str().into()),
+            Expr::StringLiteral(literal) => Value::Str(self.source.name(literal.value.to_str())),
             Expr::NumberLiteral(literal) => self.number(&literal.value, expression),
             Expr::Name(name) => match self.scope.value(name.id.as_str()) {
                 Some(value) => value.clone(),

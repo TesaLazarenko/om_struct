@@ -4,7 +4,7 @@ default-members = [".", "python"]
 resolver = "3"
 
 [workspace.package]
-version = "0.3.3"
+version = "0.3.4"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
@@ -21,6 +21,8 @@ description = "Static structure of Odoo models: inheritance, fields and methods 
 exclude = ["/.*", "/CLAUDE.md", "/clippy.toml", "/docs", "/python", "/rustfmt.toml", "/tests"]
 
 [dependencies]
+hashbrown = { version = "0.17.2", default-features = false }
+memchr = "2.8"
 ruff_python_ast = "0.0.25"
 ruff_python_parser = { version = "0.0.25", features = ["stacker"] }
 ruff_text_size = "0.0.25"

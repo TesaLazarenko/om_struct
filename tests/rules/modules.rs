@@ -221,6 +221,19 @@ fn the_module_of_a_file() {
 }
 
 #[test]
+fn a_module_with_two_names_owns_its_files_under_the_last_one() {
+    let sources = Sources::new("18.0").module("sale", &["base"], "");
+    for name in ["a_sale", "z_sale"] {
+        symlink("sale", sources.path("addons").join(name)).unwrap();
+    }
+    let snapshot = sources.snapshot();
+    for path in ["addons/a_sale/models.py", "addons/sale/models.py"] {
+        let module = snapshot.module_of(sources.path(path)).unwrap();
+        assert_eq!(module.name(), "z_sale");
+    }
+}
+
+#[test]
 fn the_module_of_a_removed_file() {
     let sources = Sources::new("18.0").module("sale", &["base"], "");
     symlink(sources.path("addons/sale"), sources.path("link")).unwrap();

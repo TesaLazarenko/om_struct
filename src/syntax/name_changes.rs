@@ -1,8 +1,8 @@
 // Copyright 2026 Taras Shabaranskyi
 // SPDX-License-Identifier: Apache-2.0
 
-//! Which names of a file have one value for as long as it runs. What its functions do is not looked
-//! at.
+//! How often a body sets its names and which values it changes in place. What its functions do is
+//! not looked at.
 
 use std::collections::BTreeSet;
 
@@ -33,7 +33,7 @@ const CHANGING_METHODS: [&str; 15] = [
 ];
 
 #[derive(Default)]
-pub(super) struct Bindings<'s> {
+pub(super) struct NameChanges<'s> {
     /// How many times the module sets a name; inside another statement it counts twice.
     counts: FxHashMap<&'s str, u32>,
     /// Names that the bodies of classes set.
@@ -50,7 +50,7 @@ pub(super) struct Bindings<'s> {
     nesting: u32,
 }
 
-impl<'s> Bindings<'s> {
+impl<'s> NameChanges<'s> {
     pub(super) fn of(body: &'s [Stmt]) -> Self {
         let mut found = Self::default();
         found.visit_body(body);
@@ -116,7 +116,7 @@ impl<'s> Bindings<'s> {
     }
 }
 
-impl<'s> Visitor<'s> for Bindings<'s> {
+impl<'s> Visitor<'s> for NameChanges<'s> {
     fn visit_stmt(&mut self, statement: &'s Stmt) {
         let (classes, class_start) = (self.classes, self.class_start);
         match statement {

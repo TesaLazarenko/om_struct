@@ -12,9 +12,11 @@ use pyo3::IntoPyObjectExt;
 use pyo3::prelude::*;
 
 use crate::errors::lost;
-use crate::kinds::Kind;
-use crate::model::Delegation;
-use crate::value::{Argument, Decorator, Extent, Location, Signature, arguments, decorators};
+use crate::kinds::EnumMember;
+use crate::place::{Extent, Location};
+use crate::signature::Signature;
+use crate::value::{Argument, arguments};
+use crate::view::Delegation;
 
 /// A module of addons.
 #[pyclass(frozen, eq, hash, module = "om_struct")]
@@ -295,7 +297,7 @@ pub(crate) struct MethodFacts(om_struct::MethodFacts);
 #[pymethods]
 impl MethodFacts {
     #[getter]
-    fn binding(&self) -> Kind {
+    fn binding(&self) -> EnumMember {
         self.0.binding().into()
     }
 
@@ -312,5 +314,37 @@ impl MethodFacts {
 
     fn __repr__(&self) -> String {
         format!("<MethodFacts {}>", self.0.signature())
+    }
+}
+
+/// A decorator of a method.
+#[pyclass(frozen, eq, module = "om_struct")]
+#[derive(PartialEq)]
+pub(crate) struct Decorator(om_struct::Decorator);
+
+pub(crate) fn decorators(decorators: &[om_struct::Decorator]) -> Vec<Decorator> {
+    decorators.iter().cloned().map(Decorator).collect()
+}
+
+#[pymethods]
+impl Decorator {
+    #[getter]
+    fn name(&self) -> &str {
+        &self.0.name
+    }
+
+    #[getter]
+    fn arguments(&self) -> Vec<Argument> {
+        arguments(&self.0.arguments)
+    }
+
+    /// Whether the call has `*args` or `**kwargs`.
+    #[getter]
+    fn has_unpack(&self) -> bool {
+        self.0.has_unpack
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<Decorator {}>", self.0.name)
     }
 }

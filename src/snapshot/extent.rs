@@ -8,8 +8,8 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::cache::Stamp;
 use crate::error::Error;
+use crate::file_cache::Stamp;
 use crate::text::{LineIndex, Place};
 
 /// The whole lines that a definition takes in its file, from the first decorator to the last

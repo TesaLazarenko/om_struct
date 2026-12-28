@@ -10,29 +10,34 @@
 //! Start with [`Project::open`], take a [`Snapshot`] of all files and ask it for a [`View`] of a
 //! module.
 
+mod c3;
+mod digest;
 mod error;
-mod files;
-mod fingerprint;
+mod file_cache;
 mod gap;
-mod linearize;
+mod lookup;
 mod member;
+mod member_table;
 mod problem;
 mod project;
+mod python_files;
 mod rules;
+mod signature;
 mod snapshot;
 mod syntax;
 mod text;
+mod threads;
 mod value;
 mod view;
 
 pub use crate::error::Error;
-pub use crate::gap::{Gap, Lookup};
-pub use crate::member::{
-    Binding, Decorator, FieldFacts, MemberContent, MethodFacts, Parameter, ParameterKind, Signature,
-};
+pub use crate::gap::Gap;
+pub use crate::lookup::Lookup;
+pub use crate::member::{Binding, Decorator, FieldFacts, MemberContent, MethodFacts};
 pub use crate::problem::Problem;
 pub use crate::project::{Project, Unavailability};
 pub use crate::rules::Version;
+pub use crate::signature::{Parameter, ParameterKind, Signature};
 pub use crate::snapshot::{
     Definition, DefinitionRef, Extent, MemberDefinitionRef, ModelName, ModuleRef, Snapshot,
 };

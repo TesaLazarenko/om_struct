@@ -96,11 +96,21 @@ flowchart TD
 
 | Layer | What it depends on | Time on Odoo 20 |
 |---|---|---|
-| `Project` | directories, manifests, the version of Odoo | 23 ms for 668 modules |
-| `FileFacts` and `Snapshot` | contents of 5845 files, order, version | 180 ms in 8 threads, 450 ms in one |
-| `View` | a snapshot and a set of modules | 2-3 ms for `sale`, 15 ms for all modules |
+| `Project` | directories, manifests, the version of Odoo | 4 ms for 668 modules |
+| `FileFacts` and `Snapshot` | contents of 5845 files, order, version | 110 ms in 8 threads, 510 ms on one processor |
+| `View` | a snapshot and a set of modules | 0.7 ms for `sale`, 6 ms for all modules |
 
-`refresh()` with a new snapshot after a change in one file takes 85 ms. All of Odoo 20 takes about 80 MB of memory.
+`refresh()` with a new snapshot takes 65 ms after a change in one file and 5 ms when nothing has changed. All of
+Odoo 20 takes about 42 MB of memory, and the process that reads it up to 65 MB.
+
+Where this speed comes from:
+
+- **Files are read while the loader follows imports.** Threads walk the directories of modules and parse files ahead,
+  and the loader takes what is ready or parses itself what they have not reached yet. There are at most 8 of them: more
+  only wait for memory. Manifests and the check whether files have changed use all processors.
+- **What has not changed is not worked out again.** `refresh()` keeps the same list of modules when it is equal. A new
+  snapshot first compares the size and time of all files that the last one read or looked for in vain. If everything is
+  in place, both snapshots share their data; otherwise only changed files are parsed, and classes are built again.
 
 Borders between the layers:
 
@@ -273,12 +283,23 @@ apply:
 | Type | What it is | Where |
 |---|---|---|
 | `FileFacts` | imports, classes and assignments of one file as they are written; shared by all snapshots of a project | `syntax/facts.rs` |
+| `MemberTable` | members of one class in the order of writing, found by name; shared by `FileFacts` and `Class` | `member_table.rs` |
 | `Class` | one `class` after its imports are resolved: Python bases, model, `_inherit`, `_inherits`, members | `snapshot/class.rs` |
-| `Loaded` | classes by module in the order of registration and by full name, broken files, patches | `snapshot/loader.rs` |
+| `Loaded` | classes by module in the order of registration and by full name, broken files, patches, places of all imports | `snapshot/loader.rs` |
+| `Memory` | what a project keeps between snapshots: facts of files and the last `Loaded` | `snapshot/memory.rs` |
+| `Registry` | all classes and models of a view; models refer to them by number | `view/mod.rs` |
 | `Model` | a model in a certain view: order of classes, bases, parents of `_inherits`, reasons for "unknown" | `view/mod.rs` |
 
 `Class` and `Model` are different things: `sale.order` has dozens of classes, and different ones in different views. A
-model has no tables of members: a name is looked up in the classes in order, so a view is built in milliseconds.
+model has no tables of members: a name is looked up in the classes in order, so a view is built in milliseconds. A model
+keeps only what each class adds to its bases: full lists for every step would grow quadratically.
+
+What is the same is kept once: short names and simple methods `def x(self)` within one parsing thread, tables of
+members, which `FileFacts` and `Class` share, and the fields that Odoo adds to all models.
+
+The C3 order is worked out in one pass: the next one is a name with nothing left before it, and of several such names
+the one that appeared in an earlier list. Parameters of a field are also merged once for all names, and the target of
+`related` is looked for only when it is needed.
 
 Values of arguments are `Value`: literals of Python, and everything that needs running code is `Value::Computed` with
 the text of the expression. Only constant names (5.7), `+` on strings and lists, and `**{…}` with a constant dictionary
@@ -358,14 +379,17 @@ so a class can be kept for longer. A `Snapshot` and a `View` are equal only to t
 Cargo.toml         # the core package and [workspace]
 src/
   text.rs          # places in a text, table of lines
-  value.rs, member.rs, gap.rs, problem.rs, error.rs   # public data
-  files.rs         # walks directories with files of Python
-  fingerprint.rs   # folds parts into a fingerprint
-  linearize.rs     # the C3 order
+  value.rs, signature.rs, member.rs, lookup.rs, gap.rs, problem.rs, error.rs   # public data
+  member_table.rs  # all members of one class with a search by name
+  file_cache.rs    # what was read from files, until they change
+  threads.rs       # the same work in several threads
+  python_files.rs  # walks directories with files of Python
+  digest.rs        # folds parts into a fingerprint
+  c3.rs            # the C3 order
   syntax/          # the only place that knows ruff: text -> FileFacts, manifest, values
   project/         # directories, manifests, version, order of modules, fingerprint of files
   rules.rs         # all differences between Odoo 17-20
-  snapshot/        # reading in threads, cache of facts, following imports, definitions, their lines and text
+  snapshot/        # reading in threads, memory between snapshots, following imports, definitions, their lines and text
   view/            # building a model, delegation, merging arguments, Gap, fingerprint of the structure
 examples/          # show, dump, changed_signatures
 tests/
@@ -379,6 +403,8 @@ python/            # the binding: src/ (Rust), python/om_struct/ (the package), 
 |---|---|
 | `ruff_python_parser`, `ruff_python_ast`, `ruff_text_size` | parsing Python and manifests |
 | `rustc-hash` | fast dictionaries |
+| `hashbrown` | the table of members, which keeps only numbers and no copies of names |
+| `memchr` | search for ends of lines |
 | `pyo3`, built by `maturin` | the binding, only in `python/` |
 
 What to mind when you change the code:
@@ -398,8 +424,8 @@ What to mind when you change the code:
 | Option | Why not |
 |---|---|
 | A separate registry for every question, without a snapshot | the least code, but "which module to add to `depends`" needs all modules at once |
-| salsa or another incremental engine | a new snapshot after a change takes 0.1 s, about 0.3 s with all of OCA, and the old one answers meanwhile |
-| A cache of facts on disk | would save about 0.3 s but add rules for when it is stale. The API would not change, so it can be added later |
+| salsa or another incremental engine | a new snapshot after a change takes less than 0.1 s, up to 0.2 s with all of OCA, and the old one answers meanwhile |
+| A cache of facts on disk | would save about 0.1 s but add rules for when it is stale. The API would not change, so it can be added later |
 | Importing Odoo and reading ready classes | needs all its Python packages, runs code of modules, and one broken file stops everything. Good for the comparison |
 
 These do not exist because nobody has asked for them yet. They can be added later without breaking the API:

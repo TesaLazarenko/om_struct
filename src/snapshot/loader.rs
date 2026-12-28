@@ -8,15 +8,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::cache::{FileCache, Stamp, read_facts};
+use super::build_class::FieldClass;
 use super::class::ClassHandle;
-use super::prefetch::is_not_imported;
-use crate::files::python_files;
+use super::read_facts::{read_facts, unreadable};
+use super::source::{Source, Sources};
+use crate::file_cache::{FileCache, Stamp};
+use crate::member::FieldFacts;
 use crate::project::Layout;
-use crate::syntax::{Breakage, Condition, FileFacts, Statement, Step, mentioned_models};
+use crate::python_files::python_files;
+use crate::rules::ImplicitField;
+use crate::syntax::{Breakage, Condition, FileFacts, Shared, Statement, Step, mentioned_models};
 use crate::text::Name;
 use crate::value::{MAX_WEIGHT, Value};
 use rustc_hash::FxHashMap;
+
+const NOT_IMPORTED: [&str; 5] = ["tests", "static", "migrations", "upgrades", "node_modules"];
 
 /// Longer chains of re-exports are taken for a loop.
 const MAX_REEXPORTS: usize = 32;
@@ -38,12 +44,14 @@ pub(crate) struct Loaded {
     /// All classes by their dotted names.
     pub(crate) classes: BTreeMap<Name, ClassHandle>,
     pub(crate) broken: Vec<BrokenFile>,
-    /// The files that imports lead to, read or not; without a stamp when there is no such file.
-    pub(super) looked_for: Vec<(PathBuf, Option<Stamp>)>,
+    /// Everything that imports lead to, found or not.
+    pub(super) sources: Sources,
+    /// Whether something was read or failed that `sources` do not tell about.
+    pub(super) has_other_sources: bool,
     /// Modules that replace the functions of Odoo that build models, with the file.
     pub(crate) patches: BTreeMap<Name, Arc<Path>>,
     /// Modules that add members to classes from other files, with the dotted names of these.
-    pub(crate) changed: BTreeMap<Name, BTreeSet<Name>>,
+    pub(crate) extended_classes: BTreeMap<Name, BTreeSet<Name>>,
 }
 
 /// What a name in a module stands for.
@@ -81,34 +89,32 @@ pub(super) struct FileContext {
     is_package: bool,
 }
 
-enum Source {
-    File {
-        path: PathBuf,
-        stamp: Stamp,
-        is_package: bool,
-    },
-    Folder,
-}
-
 pub(super) struct Loader<'l> {
     pub(super) layout: &'l Layout,
     cache: &'l FileCache<FileFacts>,
     namespaces: FxHashMap<Name, FxHashMap<Name, Target>>,
     /// Names of each file through which no constant is known, see [`FileFacts::unclear`].
     unclear: FxHashMap<Name, Arc<BTreeSet<Name>>>,
-    /// Whether modules that were only named, not run, have a file.
-    existing: FxHashMap<Name, bool>,
+    /// What is known about the disk without looking at it.
+    known: Sources,
+    shared: Shared,
+    /// The fields that Odoo adds to models; found when the first model needs them.
+    pub(super) implicit: Option<Arc<[(ImplicitField, FieldFacts)]>>,
+    pub(super) field_classes: FxHashMap<ClassHandle, Arc<FieldClass>>,
     pub(super) loaded: Loaded,
 }
 
 impl<'l> Loader<'l> {
-    pub(super) fn new(layout: &'l Layout, cache: &'l FileCache<FileFacts>) -> Self {
+    pub(super) fn new(layout: &'l Layout, cache: &'l FileCache<FileFacts>, known: Sources) -> Self {
         Self {
             layout,
             cache,
             namespaces: FxHashMap::default(),
             unclear: FxHashMap::default(),
-            existing: FxHashMap::default(),
+            known,
+            shared: Shared::default(),
+            implicit: None,
+            field_classes: FxHashMap::default(),
             loaded: Loaded::default(),
         }
     }
@@ -227,44 +233,22 @@ impl<'l> Loader<'l> {
     }
 
     fn exists(&mut self, dotted: &Name) -> bool {
-        if self.namespaces.contains_key(dotted) {
-            return true;
-        }
-        if let Some(exists) = self.existing.get(dotted) {
-            return *exists;
-        }
-        let exists = self.source(dotted).is_some();
-        self.existing.insert(dotted.clone(), exists);
-        exists
+        self.namespaces.contains_key(dotted)
+            || !matches!(self.source(dotted), None | Some(Source::Missing(_)))
     }
 
-    fn source(&mut self, dotted: &str) -> Option<Source> {
-        let path = self.path(dotted)?;
-        let package = path.join("__init__.py");
-        if let Some(stamp) = self.look_for(&package) {
-            return Some(Source::File {
-                path: package,
-                stamp,
-                is_package: true,
-            });
+    /// `None` for a name that is not in the directories of Odoo and of the modules.
+    fn source(&mut self, dotted: &Name) -> Option<Source> {
+        if let Some(source) = self.loaded.sources.get(dotted) {
+            return Some(source.clone());
         }
-        let mut file = path.clone().into_os_string();
-        file.push(".py");
-        let file = PathBuf::from(file);
-        if let Some(stamp) = self.look_for(&file) {
-            return Some(Source::File {
-                path: file,
-                stamp,
-                is_package: false,
-            });
-        }
-        path.is_dir().then_some(Source::Folder)
-    }
-
-    fn look_for(&mut self, path: &Path) -> Option<Stamp> {
-        let stamp = Stamp::of(path);
-        self.loaded.looked_for.push((path.to_owned(), stamp));
-        stamp
+        let source = match self.known.remove(dotted) {
+            Some(source) => source,
+            None => Source::at(self.path(dotted)?),
+        };
+        let found = source.clone();
+        self.loaded.sources.insert(dotted.clone(), source);
+        Some(found)
     }
 
     fn path(&self, dotted: &str) -> Option<PathBuf> {
@@ -283,6 +267,10 @@ impl<'l> Loader<'l> {
 
     /// Runs a module of addons after the packages that hold it.
     fn import_addon(&mut self, dotted: &str) {
+        // The packages that hold it have run before it.
+        if self.namespaces.contains_key(dotted) {
+            return;
+        }
         let Some(rest) = dotted.strip_prefix("odoo.addons.") else {
             return;
         };
@@ -307,19 +295,20 @@ impl<'l> Loader<'l> {
         if self.namespaces.contains_key(dotted) {
             return true;
         }
-        let Some(source) = self.source(dotted) else {
-            return false;
+        let (path, stamp, is_package) = match self.source(dotted) {
+            None | Some(Source::Missing(_)) => return false,
+            Some(Source::Folder(_)) => {
+                self.namespaces.insert(dotted.clone(), FxHashMap::default());
+                return true;
+            }
+            Some(Source::Package(path, stamp)) => (path, stamp, true),
+            Some(Source::File(path, stamp)) => (path, stamp, false),
         };
         self.namespaces.insert(dotted.clone(), FxHashMap::default());
-        let Source::File {
-            path,
-            stamp,
-            is_package,
-        } = source
-        else {
-            return true;
-        };
-        let facts = read_facts(self.cache, &path, stamp);
+        let facts = read_facts(self.cache, &path, stamp, &self.shared).unwrap_or_else(|error| {
+            self.loaded.has_other_sources = true;
+            unreadable(&error).into()
+        });
         self.unclear
             .insert(dotted.clone(), Arc::clone(&facts.unclear));
         let module = dotted
@@ -327,7 +316,7 @@ impl<'l> Loader<'l> {
             .and_then(|rest| rest.split('.').next());
         let file = FileContext {
             dotted: dotted.clone(),
-            path: path.into(),
+            path,
             stamp,
             module: module.map(Name::from),
             facts,
@@ -362,6 +351,7 @@ impl<'l> Loader<'l> {
         if let (true, Some(mentioned)) = (file.is_package, &mut breakage.mentioned) {
             let package = file.path.parent().unwrap_or(&file.path);
             mentioned.extend(mentioned_in_folder(package));
+            self.loaded.has_other_sources = true;
         }
         self.loaded.broken.push(BrokenFile {
             module: file.module.clone(),
@@ -627,8 +617,12 @@ impl<'l> Loader<'l> {
                 &*path == "odoo.orm.model_classes" && !is_check
             }
             Some(Target::Class(class)) if class.module.is_some() => {
-                let changed = self.loaded.changed.entry(module.clone()).or_default();
-                changed.insert(class.qualified_name.clone());
+                let extended = self
+                    .loaded
+                    .extended_classes
+                    .entry(module.clone())
+                    .or_default();
+                extended.insert(class.qualified_name.clone());
                 false
             }
             Some(Target::Class(class)) => {
@@ -678,4 +672,9 @@ fn mentioned_in_folder(folder: &Path) -> BTreeSet<Name> {
         }
     }
     found
+}
+
+/// Whether Odoo does not import this folder of a module when it starts.
+pub(super) fn is_not_imported(folder: &Path) -> bool {
+    NOT_IMPORTED.iter().any(|name| folder.ends_with(name))
 }

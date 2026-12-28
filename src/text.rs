@@ -7,6 +7,8 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
+use memchr::memchr2_iter;
+
 /// A shared string: names of models, fields, modules and pieces of source text.
 pub type Name = Arc<str>;
 
@@ -80,16 +82,14 @@ pub(crate) struct LineIndex {
 impl LineIndex {
     pub(crate) fn new(text: &str) -> Self {
         let bytes = text.as_bytes();
-        let mut starts = vec![0];
-        for (offset, byte) in (1_u32..).zip(bytes) {
-            let is_lone_return =
-                *byte == b'\r' && bytes.get(offset as usize).is_none_or(|next| *next != b'\n');
-            let has_next = (offset as usize) < bytes.len();
-            if has_next && (*byte == b'\n' || is_lone_return) {
-                starts.push(offset);
-            }
+        let after_break = memchr2_iter(b'\n', b'\r', bytes).filter_map(|position| {
+            let is_pair = bytes.get(position..position + 2) == Some(b"\r\n");
+            let has_next = position + 1 < bytes.len();
+            (has_next && !is_pair).then(|| u32::try_from(position + 1).ok())?
+        });
+        Self {
+            starts: std::iter::once(0).chain(after_break).collect(),
         }
-        Self { starts }
     }
 
     /// The place of a name that `whole` declares.

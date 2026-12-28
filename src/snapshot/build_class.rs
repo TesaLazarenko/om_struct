@@ -5,12 +5,15 @@
 
 use std::sync::Arc;
 
-use super::class::{Class, ClassHandle, Member, Members, ModelName};
+use super::class::{Class, ClassHandle, ModelName};
 use super::loader::{FileContext, Loader};
-use crate::linearize::merge_or_list;
-use crate::member::{FieldFacts, MemberContent, ParameterKind};
-use crate::rules::{ImplicitField, WrittenModel, names};
-use crate::syntax::{CallFacts, ClassFacts, WrittenContent};
+use crate::c3::merge_or_list;
+use crate::member::Member;
+use crate::member::{FieldFacts, MemberContent};
+use crate::member_table::MemberTable;
+use crate::rules::{ImplicitField, WrittenModel};
+use crate::signature::ParameterKind;
+use crate::syntax::{CallFacts, ClassFacts, WrittenMembers};
 use crate::text::Name;
 use crate::value::{Argument, MAX_WEIGHT, Value};
 use rustc_hash::FxHashMap;
@@ -35,7 +38,7 @@ struct Bases {
 }
 
 /// A class of fields that a call uses.
-struct FieldClass {
+pub(super) struct FieldClass {
     class: ClassHandle,
     kind: Name,
     positional: Vec<Name>,
@@ -45,10 +48,24 @@ struct FieldClass {
 
 /// What a call in the body of a model gives.
 enum Callee {
-    Field(FieldClass),
+    Field(Arc<FieldClass>),
     /// An object of another class.
     Class,
     Unknown,
+}
+
+impl FieldClass {
+    fn new(class: ClassHandle) -> Self {
+        let constructor = std::iter::once(&class)
+            .chain(&class.ancestry)
+            .find(|class| class.members.get("__init__").is_some());
+        Self {
+            positional: constructor.map_or_else(Vec::new, positional_parameters),
+            has_own_defaults: constructor.is_some_and(|class| class.module.is_some()),
+            kind: kind(&class),
+            class,
+        }
+    }
 }
 
 impl Loader<'_> {
@@ -56,7 +73,8 @@ impl Loader<'_> {
         let bases = self.bases(file, facts);
         let qualified_name: Name = format!("{}.{}", file.dotted, facts.name).into();
         let version = self.layout.version;
-        let inherit = addon_attribute(facts, &bases, "_inherit").map_or(Some(Vec::new()), names);
+        let inherit =
+            addon_attribute(facts, &bases, "_inherit").map_or(Some(Vec::new()), Value::names);
         let inherits =
             addon_attribute(facts, &bases, "_inherits").map_or(Some(Vec::new()), delegation_pairs);
         let mut class = Class {
@@ -70,19 +88,19 @@ impl Loader<'_> {
             may_be_model: bases.may_be_model,
             has_conflict: bases.has_conflict,
             has_runtime_members: file.module.is_some() && facts.has_runtime_members,
-            attributes: Arc::clone(&facts.attributes),
+            attributes: facts.attributes.clone(),
             model: ModelName::NotAModel,
             inherit,
             inherits,
-            members: Members::default(),
+            members: Arc::default(),
             qualified_name,
         };
         let names_model = ["_name", "_inherit"]
             .iter()
-            .any(|name| facts.attributes.contains_key(*name));
+            .any(|name| facts.attributes.get(name).is_some());
         let is_model =
             class.is_or_inherits(version.base_model()) || (class.may_be_model && names_model);
-        self.add_members(file, facts, &mut class, is_model);
+        class.members = self.members(file, &facts.members, is_model);
         if &*class.qualified_name == version.base_model() {
             add_service_attributes(&mut class, version.service_attributes());
         }
@@ -125,48 +143,42 @@ impl Loader<'_> {
         bases
     }
 
-    fn add_members(
+    /// The members of the class. Only in a model it matters which calls make fields.
+    fn members(
         &mut self,
         file: &FileContext,
-        facts: &ClassFacts,
-        class: &mut Class,
+        written: &WrittenMembers,
         is_model: bool,
-    ) {
-        let mut known: FxHashMap<&Name, Callee> = FxHashMap::default();
-        for written in &facts.members {
-            let mut is_computed = false;
-            let content = match &written.content {
-                WrittenContent::Method(method) => MemberContent::Method(method.clone()),
-                WrittenContent::Call(call) if is_model => {
-                    let callee = known
-                        .entry(&call.callee)
-                        .or_insert_with(|| self.callee(file, &call.callee));
-                    match callee {
-                        Callee::Field(field) => {
-                            let known = self.constants(file, &call.outer);
-                            MemberContent::Field(written_field(field, call, &known))
-                        }
-                        Callee::Class => MemberContent::Attribute,
-                        Callee::Unknown => {
-                            is_computed = true;
-                            MemberContent::Attribute
-                        }
-                    }
-                }
-                WrittenContent::Computed => {
-                    is_computed = true;
-                    MemberContent::Attribute
-                }
-                _ => MemberContent::Attribute,
-            };
-            class.members.set(Member {
-                name: written.name.clone(),
-                place: written.place,
-                is_implicit: false,
-                is_computed,
-                content,
-            });
+    ) -> Arc<MemberTable> {
+        let mut members = Arc::clone(&written.all);
+        if !is_model || written.calls.is_empty() {
+            return members;
         }
+        let mut callees: FxHashMap<&Name, Callee> = FxHashMap::default();
+        let resolved = Arc::make_mut(&mut members);
+        for (position, call) in &written.calls {
+            let callee = callees
+                .entry(&call.callee)
+                .or_insert_with(|| self.callee(file, &call.callee));
+            let content = match callee {
+                Callee::Field(field) => {
+                    let known = self.constants(file, &call.outer);
+                    MemberContent::Field(written_field(field, call, &known))
+                }
+                Callee::Class => continue,
+                Callee::Unknown => MemberContent::Attribute,
+            };
+            if let Some(member) = written.all.at(*position) {
+                let member = Member {
+                    name: Arc::clone(&member.name),
+                    is_computed: matches!(content, MemberContent::Attribute),
+                    content,
+                    ..*member
+                };
+                resolved.replace(*position, member);
+            }
+        }
+        members
     }
 
     fn callee(&mut self, file: &FileContext, callee: &str) -> Callee {
@@ -180,20 +192,12 @@ impl Loader<'_> {
                 Callee::Class
             };
         }
-        let kind = class
-            .attribute("type")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .into();
-        let constructor = std::iter::once(&class)
-            .chain(&class.ancestry)
-            .find(|class| class.members.get("__init__").is_some());
-        Callee::Field(FieldClass {
-            positional: constructor.map_or_else(Vec::new, positional_parameters),
-            has_own_defaults: constructor.is_some_and(|class| class.module.is_some()),
-            kind,
-            class,
-        })
+        let known = self.field_classes.get(&class).cloned();
+        Callee::Field(known.unwrap_or_else(|| {
+            let found = Arc::new(FieldClass::new(class.clone()));
+            self.field_classes.insert(class, Arc::clone(&found));
+            found
+        }))
     }
 
     /// Decides which model the class builds and adds the fields that Odoo adds itself.
@@ -210,39 +214,45 @@ impl Loader<'_> {
         }
         let own_access = class.attributes.get("_log_access").and_then(Value::truth);
         let has_log_access = own_access.or_else(|| truth("_auto")).unwrap_or(true);
-        for field in version.implicit_fields(has_log_access) {
-            self.add_implicit_field(class, field);
+        let place = class.place;
+        let members = Arc::make_mut(&mut class.members);
+        for (field, facts) in self.implicit_fields().iter() {
+            let is_added = has_log_access || !field.is_log;
+            if is_added && (field.replaces || members.get(&field.name).is_none()) {
+                members.set(Member {
+                    name: field.name.clone(),
+                    place,
+                    is_implicit: true,
+                    is_computed: false,
+                    content: MemberContent::Field(facts.clone()),
+                });
+            }
         }
     }
 
-    fn add_implicit_field(&mut self, class: &mut Class, field: ImplicitField) {
-        if !field.replaces && class.members.get(field.name).is_some() {
-            return;
+    /// The fields that Odoo adds to models; all models share them.
+    fn implicit_fields(&mut self) -> Arc<[(ImplicitField, FieldFacts)]> {
+        if let Some(known) = &self.implicit {
+            return Arc::clone(known);
         }
-        let Some(field_class) = self.core_class("odoo.fields", field.class) else {
-            return;
-        };
-        let kind = field_class
-            .attribute("type")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let arguments = field.arguments.into_iter().map(|(name, value)| Argument {
-            name: Some(name.into()),
-            value,
+        let fields = self.layout.version.implicit_fields().into_iter();
+        let found = fields.filter_map(|field| {
+            let class = self.core_class("odoo.fields", field.class)?;
+            let kind = kind(&class);
+            let facts = FieldFacts::new(class, kind, Arc::clone(&field.arguments), false);
+            Some((field, facts))
         });
-        let facts = FieldFacts {
-            kind: kind.into(),
-            arguments: arguments.collect(),
-            has_unpack: false,
-            class: field_class,
-        };
-        class.members.set(Member {
-            name: field.name.into(),
-            place: class.place,
-            is_implicit: true,
-            is_computed: false,
-            content: MemberContent::Field(facts),
-        });
+        let found: Arc<[_]> = found.collect();
+        self.implicit = Some(Arc::clone(&found));
+        found
+    }
+}
+
+/// The type of a field as its class names it.
+fn kind(class: &ClassHandle) -> Name {
+    match class.attribute("type") {
+        Some(Value::Str(kind)) => kind.clone(),
+        _ => Name::default(),
     }
 }
 
@@ -290,9 +300,32 @@ fn written_field(
     call: &CallFacts,
     known: &[(Name, Arc<Value>)],
 ) -> FieldFacts {
-    let mut positional = field_class.positional.iter();
+    let are_named = call
+        .arguments
+        .iter()
+        .all(|argument| argument.name.is_some());
+    let arguments = if are_named && known.is_empty() {
+        Arc::clone(&call.arguments)
+    } else {
+        completed(&call.arguments, &field_class.positional, known)
+    };
+    FieldFacts::new(
+        field_class.class.clone(),
+        field_class.kind.clone(),
+        arguments,
+        call.has_unpack || field_class.has_own_defaults,
+    )
+}
+
+/// The arguments with the names of positional ones and the values of constants from other files.
+fn completed(
+    written: &[Argument],
+    positional: &[Name],
+    known: &[(Name, Arc<Value>)],
+) -> Arc<[Argument]> {
+    let mut positional = positional.iter();
     let mut budget = MAX_WEIGHT;
-    let arguments = call.arguments.iter().map(|argument| {
+    let arguments = written.iter().map(|argument| {
         let mut value = argument.value.clone();
         value.fill(known, &mut budget);
         Argument {
@@ -300,18 +333,13 @@ fn written_field(
             value,
         }
     });
-    FieldFacts {
-        class: field_class.class.clone(),
-        kind: field_class.kind.clone(),
-        arguments: arguments.collect(),
-        has_unpack: call.has_unpack || field_class.has_own_defaults,
-    }
+    arguments.collect()
 }
 
 fn add_service_attributes(class: &mut Class, names: impl Iterator<Item = &'static str>) {
     for name in names {
         if class.members.get(name).is_none() {
-            class.members.set(Member {
+            Arc::make_mut(&mut class.members).set(Member {
                 name: name.into(),
                 place: class.place,
                 is_implicit: true,

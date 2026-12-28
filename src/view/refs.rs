@@ -3,13 +3,15 @@
 
 //! Models and their members as the public API shows them.
 
-use std::collections::BTreeSet;
 use std::fmt;
 
 use super::{Model, ModelKind, ViewData};
-use crate::gap::{Gap, Lookup};
-use crate::member::{Binding, FieldFacts, MemberContent, MethodFacts, Signature};
+use crate::gap::Gap;
+use crate::lookup::Lookup;
+use crate::member::{Binding, FieldFacts, MemberContent, MethodFacts};
+use crate::member_table::Key;
 use crate::rules::Version;
+use crate::signature::Signature;
 use crate::snapshot::{Definition, DefinitionRef, MemberDefinitionRef, ModelName, ModuleRef};
 
 /// A model as the view sees it.
@@ -71,9 +73,13 @@ impl<'v> ModelRef<'v> {
     pub fn declared_by(&self) -> impl Iterator<Item = ModuleRef<'v>> + use<'v> {
         let snapshot = &self.view.snapshot;
         let name = &self.model.name;
-        let own = self.model.linearization.iter().rev().filter(
-            move |class| matches!(&class.model, ModelName::Literal(model) if model == name),
-        );
+        let own = self
+            .model
+            .linearization(&self.view.registry.classes)
+            .rev()
+            .filter(
+                move |class| matches!(&class.model, ModelName::Literal(model) if model == name),
+            );
         let mut is_known = false;
         let declaring = own.filter(move |class| {
             let extends = class.extends_itself().unwrap_or(is_known);
@@ -87,7 +93,7 @@ impl<'v> ModelRef<'v> {
     /// inherited models, Python mixins and the classes of the ORM.
     pub fn linearization(&self) -> impl DoubleEndedIterator<Item = DefinitionRef<'v>> + use<'v> {
         let snapshot = &self.view.snapshot;
-        let classes = self.model.linearization.iter();
+        let classes = self.model.linearization(&self.view.registry.classes);
         classes.map(move |class| DefinitionRef::new(snapshot, class))
     }
 
@@ -163,29 +169,24 @@ impl<'v> ModelRef<'v> {
 
     /// All fields by name, delegated ones included.
     pub fn fields(&self) -> impl Iterator<Item = FieldRef<'v>> + use<'v> {
-        let mut names = BTreeSet::new();
-        self.collect_fields(&mut names, &mut Vec::new());
-        let model = *self;
-        names
-            .into_iter()
-            .filter_map(move |name| model.find_field(name))
+        let mut found = Vec::new();
+        self.collect_fields((*self, None), &mut found, &mut Vec::new());
+        first_by_name(found, FieldRef::name)
     }
 
     /// All methods by name.
     pub fn methods(&self) -> impl Iterator<Item = MethodRef<'v>> + use<'v> {
-        let is_method =
-            |member: &MemberDefinitionRef<'v>| matches!(member.content(), MemberContent::Method(_));
-        let members = self
-            .linearization()
-            .flat_map(|definition| definition.members());
-        let names: BTreeSet<_> = members
-            .filter(is_method)
-            .map(|member| member.name())
-            .collect();
         let model = *self;
-        names
-            .into_iter()
-            .filter_map(move |name| model.method(name).found())
+        let definitions = self.linearization().flat_map(|class| class.members());
+        let methods = definitions.filter_map(|definition| match definition.content() {
+            MemberContent::Method(facts) => Some(MethodRef {
+                model,
+                definition,
+                facts,
+            }),
+            _ => None,
+        });
+        first_by_name(methods.collect(), MethodRef::name)
     }
 
     /// Why the model may have more members than the view shows.
@@ -198,8 +199,9 @@ impl<'v> ModelRef<'v> {
         &self,
         name: &'n str,
     ) -> impl DoubleEndedIterator<Item = MemberDefinitionRef<'v>> + use<'v, 'n> {
+        let key = Key::new(name);
         self.linearization()
-            .filter_map(move |definition| definition.member(name))
+            .filter_map(move |definition| definition.member_with(key))
     }
 
     /// An attribute with this name that may turn out to be a field or a method.
@@ -271,14 +273,28 @@ impl<'v> ModelRef<'v> {
         })
     }
 
-    fn collect_fields(&self, names: &mut BTreeSet<&'v str>, passed: &mut Vec<&'v str>) {
-        let members = self
-            .linearization()
-            .flat_map(|definition| definition.members());
-        let fields = members.filter(|member| matches!(member.content(), MemberContent::Field(_)));
-        names.extend(fields.map(|member| member.name()));
-        for (_, parent) in self.parents(passed).into_iter().flatten() {
-            parent.collect_fields(names, passed);
+    /// Adds the fields in the order in which [`Self::find_field_from`] looks for one of them.
+    /// `heir` is the model that is asked and the parent through which it gets them.
+    fn collect_fields(
+        &self,
+        heir: (Self, Option<Delegation<'v>>),
+        found: &mut Vec<FieldRef<'v>>,
+        passed: &mut Vec<&'v str>,
+    ) {
+        let (model, delegation) = heir;
+        for definition in self.linearization().flat_map(|class| class.members()) {
+            if let MemberContent::Field(facts) = definition.content() {
+                found.push(FieldRef {
+                    model,
+                    source: *self,
+                    definition,
+                    facts,
+                    delegation,
+                });
+            }
+        }
+        for (parent, source) in self.parents(passed).into_iter().flatten().rev() {
+            source.collect_fields((model, delegation.or(Some(parent))), found, passed);
         }
     }
 
@@ -294,6 +310,16 @@ impl<'v> ModelRef<'v> {
             .filter_map(|delegation| Some((delegation, self.sibling(delegation.model)?)));
         Some(parents.collect())
     }
+}
+
+/// Sorts members by name; the first one with a name wins.
+fn first_by_name<'v, T>(
+    mut members: Vec<T>,
+    name: impl Fn(&T) -> &'v str,
+) -> impl Iterator<Item = T> {
+    members.sort_by_key(&name);
+    members.dedup_by_key(|member| name(member));
+    members.into_iter()
 }
 
 /// A field of a model.
@@ -324,15 +350,6 @@ impl<'v> FieldRef<'v> {
         self.facts
     }
 
-    /// The same field as its own model sees it.
-    pub(super) fn without_delegation(&self) -> Self {
-        Self {
-            model: self.source,
-            delegation: None,
-            ..*self
-        }
-    }
-
     /// The name.
     #[must_use]
     pub fn name(&self) -> &'v str {
@@ -350,6 +367,19 @@ impl<'v> FieldRef<'v> {
         &self,
     ) -> impl DoubleEndedIterator<Item = MemberDefinitionRef<'v>> + use<'v> {
         self.source.definitions(self.name())
+    }
+
+    /// The definitions that are fields; classes before the final one have none.
+    pub(super) fn field_definitions(&self) -> impl Iterator<Item = &'v FieldFacts> + use<'v> {
+        let last = self.definition.owner().handle();
+        let key = Key::new(self.name());
+        self.source
+            .linearization()
+            .skip_while(move |class| class.handle() != last)
+            .filter_map(move |class| match class.member_with(key)?.content() {
+                MemberContent::Field(facts) => Some(facts),
+                _ => None,
+            })
     }
 
     /// The parent model of `_inherits` that gives the field; `None` for own fields.

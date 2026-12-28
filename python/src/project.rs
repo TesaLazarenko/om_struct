@@ -12,8 +12,8 @@ use pyo3::prelude::*;
 
 use crate::definition::{Definition, Module};
 use crate::errors::to_python;
-use crate::model::View;
-use crate::value::{Problem, problems};
+use crate::problem::{Problem, problems};
+use crate::view::View;
 
 /// Sources of Odoo together with directories of modules.
 #[pyclass(frozen, module = "om_struct")]

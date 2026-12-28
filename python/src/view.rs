@@ -5,56 +5,17 @@
 
 use om_struct::{FieldRef, MemberDefinitionRef, MemberRef, MethodRef, ModelRef, Name, Value};
 use pyo3::IntoPyObjectExt;
-use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use crate::definition::{Definition, MemberDefinition, Module};
 use crate::errors::lost;
-use crate::kinds::Kind;
+use crate::gap::{Gap, gaps};
+use crate::kinds::EnumMember;
+use crate::lookup::Lookup;
 use crate::project::Snapshot;
-use crate::value::{Gap, Signature, gaps, to_python};
-
-/// One of three answers to "does it exist".
-#[pyclass(frozen, module = "om_struct")]
-pub(crate) struct Lookup {
-    #[pyo3(get)]
-    status: Py<PyAny>,
-    gaps: Vec<om_struct::Gap>,
-}
-
-impl Lookup {
-    fn new<T>(python: Python<'_>, lookup: om_struct::Lookup<T>) -> PyResult<Self> {
-        let status = Kind::from(&lookup).into_pyobject(python)?.unbind();
-        let gaps = match lookup {
-            om_struct::Lookup::Unknown(gaps) => gaps,
-            _ => Vec::new(),
-        };
-        Ok(Self { status, gaps })
-    }
-}
-
-#[pymethods]
-impl Lookup {
-    /// Why the answer is unknown; empty for other answers.
-    #[getter]
-    fn gaps(&self) -> Vec<Gap> {
-        gaps(self.gaps.clone())
-    }
-
-    /// Three answers do not fit into a truth value.
-    #[expect(clippy::unused_self, reason = "a method of Python")]
-    fn __bool__(&self) -> PyResult<bool> {
-        Err(PyTypeError::new_err(
-            "compare `status`: an answer may be unknown",
-        ))
-    }
-
-    fn __repr__(&self, python: Python<'_>) -> PyResult<String> {
-        let name: String = self.status.getattr(python, "name")?.extract(python)?;
-        Ok(format!("<Lookup {name}>"))
-    }
-}
+use crate::signature::Signature;
+use crate::value::to_python;
 
 /// The classes of a model in the order of attribute lookup.
 #[pyclass(frozen, eq, module = "om_struct")]
@@ -206,7 +167,7 @@ impl Model {
     }
 
     #[getter]
-    fn kind(&self) -> PyResult<Kind> {
+    fn kind(&self) -> PyResult<EnumMember> {
         Ok(self.get()?.kind().into())
     }
 
@@ -343,7 +304,7 @@ impl Field {
     /// All definitions, the one that wins first.
     #[getter]
     fn definitions(&self) -> PyResult<Vec<MemberDefinition>> {
-        Ok(steps(self.get()?.definitions()))
+        Ok(member_definitions(self.get()?.definitions()))
     }
 
     /// The parent model of `_inherits` that gives the field; `None` for own fields.
@@ -438,7 +399,7 @@ impl Method {
     }
 
     #[getter]
-    fn binding(&self) -> PyResult<Kind> {
+    fn binding(&self) -> PyResult<EnumMember> {
         Ok(self.get()?.binding().into())
     }
 
@@ -451,7 +412,7 @@ impl Method {
     /// All definitions in the order of `super()`.
     #[getter]
     fn definitions(&self) -> PyResult<Vec<MemberDefinition>> {
-        Ok(steps(self.get()?.definitions()))
+        Ok(member_definitions(self.get()?.definitions()))
     }
 
     fn __repr__(&self) -> String {
@@ -485,7 +446,7 @@ impl Attribute {
     fn definitions(&self) -> PyResult<Vec<MemberDefinition>> {
         let member = self.model.get()?.member(&self.name).found();
         let member = member.ok_or_else(|| lost(&self.name))?;
-        Ok(steps(member.definitions()))
+        Ok(member_definitions(member.definitions()))
     }
 
     fn __repr__(&self) -> String {
@@ -493,6 +454,8 @@ impl Attribute {
     }
 }
 
-fn steps<'v>(definitions: impl Iterator<Item = MemberDefinitionRef<'v>>) -> Vec<MemberDefinition> {
+fn member_definitions<'v>(
+    definitions: impl Iterator<Item = MemberDefinitionRef<'v>>,
+) -> Vec<MemberDefinition> {
     definitions.map(MemberDefinition::from).collect()
 }

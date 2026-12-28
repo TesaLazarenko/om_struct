@@ -6,23 +6,25 @@
 mod arguments;
 mod assemble;
 mod fingerprint;
-mod gaps;
 mod refs;
 mod selection;
+mod spread_gaps;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
+use std::iter::once;
 use std::sync::Arc;
 
-use self::assemble::{assemble, classes, merge_bases, set_parent};
+use self::assemble::assemble;
 pub use self::refs::{
     AttributeRef, Delegation, FieldRef, Linearization, MemberRef, MethodRef, ModelRef,
 };
-use crate::gap::{Gap, Lookup};
-use crate::member::{FieldFacts, MemberContent};
+use crate::c3::merge_or_list;
+use crate::gap::Gap;
+use crate::lookup::Lookup;
 use crate::snapshot::{ClassHandle, ModuleRef, Snapshot};
 use crate::text::Name;
-use crate::value::Value;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The models that a module sees. Cloning is cheap; a view is equal only to its clones.
 #[derive(Clone, Debug)]
@@ -40,10 +42,15 @@ pub(crate) struct ViewData {
     broken: Vec<(BTreeSet<Name>, Gap)>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Registry {
+    /// All classes of the models. Models keep only their positions.
+    classes: Vec<ClassHandle>,
+    /// The models in the order of appearance.
     models: Vec<Model>,
-    positions: BTreeMap<Name, usize>,
+    positions: FxHashMap<Name, u32>,
+    /// Positions of the models in the order of names.
+    by_name: Vec<u32>,
     /// Gaps that may hide a model with an unknown name.
     unnamed: Vec<Gap>,
     /// Gaps that may change any model.
@@ -61,18 +68,20 @@ pub enum ModelKind {
     Transient,
 }
 
-/// A base of a model: another model by its position or a class.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Node {
-    Model(usize),
-    Class(ClassHandle),
+/// A base of a model: another model by its position or a class, also by its position when stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Node<Class> {
+    Model(u32),
+    Class(Class),
 }
 
-/// The bases that a model has right after one of its classes is loaded.
+/// What one of the classes of a model adds to its bases.
 #[derive(Debug)]
-struct Step {
-    class: ClassHandle,
-    bases: Vec<Node>,
+struct ClassStep {
+    class: u32,
+    /// Positions of the models that it inherits from, each one once. The model itself stands for
+    /// the bases that it had before.
+    parents: Box<[u32]>,
 }
 
 #[derive(Debug)]
@@ -80,11 +89,9 @@ struct Model {
     name: Name,
     kind: ModelKind,
     /// The model itself, its classes and the models it inherits from as Python orders them.
-    order: Vec<Node>,
+    order: Vec<Node<u32>>,
     /// One step for each class, in the order of loading.
-    steps: Vec<Step>,
-    /// The classes in the order of attribute lookup.
-    linearization: Vec<ClassHandle>,
+    steps: Vec<ClassStep>,
     /// `_inherits`: parent models with the fields that lead to them.
     inherits: Vec<(Name, Name)>,
     gaps: Vec<Gap>,
@@ -115,7 +122,7 @@ impl View {
             .filter(|name| modules.contains(*name));
         let order: Vec<_> = order.cloned().collect();
         let mut registry = assemble(data, &order);
-        let broken = gaps::spread(data, modules, asked, &mut registry);
+        let broken = spread_gaps::spread(data, modules, asked, &mut registry);
         Self {
             data: Arc::new(ViewData {
                 modules: order,
@@ -159,11 +166,7 @@ impl View {
 
     /// All models by name.
     pub fn models(&self) -> impl Iterator<Item = ModelRef<'_>> {
-        let registry = &self.data.registry;
-        let models = registry
-            .positions
-            .values()
-            .filter_map(|at| registry.models.get(*at));
+        let models = self.data.registry.models_by_name();
         models.map(|model| ModelRef::new(&self.data, model))
     }
 
@@ -205,7 +208,17 @@ impl ViewData {
 
 impl Registry {
     fn model(&self, name: &str) -> Option<&Model> {
-        self.models.get(*self.positions.get(name)?)
+        self.model_at(*self.positions.get(name)?)
+    }
+
+    fn model_at(&self, position: u32) -> Option<&Model> {
+        self.models.get(position as usize)
+    }
+
+    fn models_by_name(&self) -> impl Iterator<Item = &Model> {
+        self.by_name
+            .iter()
+            .filter_map(|position| self.model_at(*position))
     }
 
     /// The classes of a model right after one of them is loaded and whether Python accepts the
@@ -214,65 +227,96 @@ impl Registry {
         &self,
         model: &Model,
         class: &ClassHandle,
-    ) -> Option<(Vec<ClassHandle>, bool)> {
-        let step = model.steps.iter().find(|step| step.class == *class)?;
-        let itself = model.order.first()?;
-        let (order, is_exact) = merge_bases(step.bases.clone(), |parent| {
-            let order = &self.models.get(parent)?.order;
-            (!order.contains(itself)).then(|| order.clone())
+    ) -> Option<(Vec<&ClassHandle>, bool)> {
+        let itself = *self.positions.get(&model.name)?;
+        let last = model
+            .steps
+            .iter()
+            .position(|step| self.classes.get(step.class as usize) == Some(class))?;
+        let bases = bases_after(model.steps.get(..=last)?, itself);
+        let (order, is_exact) = self.merge_bases(&bases, |parent| {
+            !parent.order.contains(&Node::Model(itself))
         });
-        Some((classes(&order), is_exact))
+        let classes = order.into_iter().filter_map(|node| match node {
+            Node::Class(class) => Some(class),
+            Node::Model(_) => None,
+        });
+        Some((classes.collect(), is_exact))
+    }
+
+    /// The order of everything above a model with these bases and whether Python would accept it.
+    /// A parent that is not `usable` inherits the model itself.
+    fn merge_bases(
+        &self,
+        bases: &[Node<u32>],
+        usable: impl Fn(&Model) -> bool,
+    ) -> (Vec<Node<&ClassHandle>>, bool) {
+        let class_at = |position: u32| self.classes.get(position as usize);
+        let order_of = |parent| {
+            let parent = self.model_at(parent).filter(|parent| usable(parent))?;
+            Some(&parent.order[..])
+        };
+        let own = bases.iter().filter_map(|base| match base {
+            Node::Model(parent) => Some((None, order_of(*parent)?)),
+            Node::Class(class) => Some((class_at(*class), &[][..])),
+        });
+        let sequences = own.chain(once((None, bases))).map(|(class, order)| {
+            let ancestry = class.map_or(&[][..], |class| &class.ancestry);
+            let classes = class.into_iter().chain(ancestry);
+            let nodes = order.iter().filter_map(|node| match node {
+                Node::Model(position) => Some(Node::Model(*position)),
+                Node::Class(position) => class_at(*position).map(Node::Class),
+            });
+            classes.map(Node::Class).chain(nodes)
+        });
+        let (order, has_order) = merge_or_list(sequences);
+        let is_exact = bases.iter().all(|base| match base {
+            Node::Model(parent) => order_of(*parent).is_some(),
+            Node::Class(class) => class_at(*class).is_some_and(|class| !class.has_conflict),
+        });
+        (order, has_order && is_exact)
     }
 }
 
+/// The bases of a model after these steps. A repeated base stands in its last place.
+fn bases_after(steps: &[ClassStep], itself: u32) -> Vec<Node<u32>> {
+    let mut bases = Vec::with_capacity(2 * steps.len());
+    let mut last = Vec::with_capacity(steps.len());
+    for step in steps.iter().rev() {
+        bases.push(Node::Class(step.class));
+        let mut parents = step.parents.split(|parent| *parent == itself);
+        let before = parents.next().unwrap_or_default();
+        bases.extend(before.iter().copied().map(Node::Model));
+        let Some(after) = parents.next() else {
+            break;
+        };
+        last.push(after);
+    }
+    bases.extend(last.into_iter().rev().flatten().copied().map(Node::Model));
+    let mut seen = FxHashSet::default();
+    bases.reverse();
+    bases.retain(|base| seen.insert(*base));
+    bases.reverse();
+    bases
+}
+
 impl Model {
+    /// The classes in the order of attribute lookup; `classes` are those of the registry.
+    fn linearization<'r>(
+        &'r self,
+        classes: &'r [ClassHandle],
+    ) -> impl DoubleEndedIterator<Item = &'r ClassHandle> {
+        self.order.iter().filter_map(|node| match node {
+            Node::Class(position) => classes.get(*position as usize),
+            Node::Model(_) => None,
+        })
+    }
+
     /// The models it inherits from, nearest first.
-    fn ancestors(&self) -> impl Iterator<Item = usize> {
+    fn ancestors(&self) -> impl Iterator<Item = u32> {
         self.order.iter().skip(1).filter_map(|node| match node {
             Node::Model(position) => Some(*position),
             Node::Class(_) => None,
         })
-    }
-
-    /// The definitions of a field, the final one first.
-    fn field_definitions<'m>(&'m self, name: &str) -> impl Iterator<Item = &'m FieldFacts> {
-        let members = self
-            .linearization
-            .iter()
-            .filter_map(move |class| class.members.get(name));
-        members.filter_map(|member| match &member.content {
-            MemberContent::Field(field) => Some(field),
-            _ => None,
-        })
-    }
-
-    /// Adds the parents that fields with `delegate=True` give in Odoo 17 and 18.
-    fn add_delegating_fields(&mut self) {
-        let classes = self.linearization.iter().rev();
-        let mut names: Vec<&Name> = Vec::new();
-        for member in classes.flat_map(|class| class.members.iter()) {
-            if let MemberContent::Field(field) = &member.content
-                && field.argument("delegate").is_some()
-                && !names.contains(&&member.name)
-            {
-                names.push(&member.name);
-            }
-        }
-        let mut found = Vec::new();
-        for name in names {
-            let value = |argument| {
-                self.field_definitions(name)
-                    .find_map(|field| field.argument(argument))
-            };
-            if value("delegate").and_then(Value::truth) == Some(true)
-                && value("related").is_none()
-                && let Some(model) = value("comodel_name").and_then(Value::as_str)
-            {
-                found.push((model.into(), name.clone()));
-            }
-        }
-        for (model, field) in found {
-            set_parent(&mut self.inherits, model, field);
-        }
     }
 }

@@ -55,8 +55,9 @@ pub(super) fn spread(
         };
         match (&file.module, &file.breakage.mentioned) {
             (Some(_), Some(names)) => {
+                let classes = &registry.classes;
                 let is_touched = |model: &&mut Model| {
-                    let mut classes = model.linearization.iter();
+                    let mut classes = model.linearization(classes);
                     names.contains(&model.name) || classes.any(|class| class.path == file.path)
                 };
                 for model in registry.models.iter_mut().filter(is_touched) {
@@ -67,7 +68,7 @@ pub(super) fn spread(
             _ => registry.everywhere.push(gap),
         }
     }
-    add_changed_classes(data, modules, registry);
+    add_extended_classes(data, modules, registry);
     add_missing_delegations(registry);
     pass_to_heirs(registry);
     limited
@@ -79,26 +80,26 @@ fn waits_for_another(reason: &Unavailability, modules: &BTreeSet<Name>) -> bool 
 }
 
 /// Models with classes that other files change by assignments.
-fn add_changed_classes(data: &SnapshotData, modules: &BTreeSet<Name>, registry: &mut Registry) {
+fn add_extended_classes(data: &SnapshotData, modules: &BTreeSet<Name>, registry: &mut Registry) {
     let visible = data
         .loaded
-        .changed
+        .extended_classes
         .iter()
         .filter(|(module, _)| modules.contains(*module));
-    let changed: BTreeSet<&Name> = visible.flat_map(|(_, classes)| classes).collect();
-    if changed.is_empty() {
+    let extended: BTreeSet<&Name> = visible.flat_map(|(_, classes)| classes).collect();
+    if extended.is_empty() {
         return;
     }
     for model in &mut registry.models {
         let classes = model
-            .linearization
-            .iter()
+            .linearization(&registry.classes)
             .map(|class| &class.qualified_name);
-        let gaps = classes
-            .filter(|class| changed.contains(class))
+        let gaps: Vec<_> = classes
+            .filter(|class| extended.contains(class))
             .map(|class| Gap::RuntimeMembers {
                 class: class.clone(),
-            });
+            })
+            .collect();
         model.gaps.extend(gaps);
     }
 }
@@ -122,8 +123,16 @@ fn add_missing_delegations(registry: &mut Registry) {
 
 /// Every model gets the gaps of the models it inherits from, directly or not.
 fn pass_to_heirs(registry: &mut Registry) {
-    let mut heirs: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
-    for (position, model) in registry.models.iter().enumerate() {
+    let sources: Vec<_> = (0..)
+        .zip(&registry.models)
+        .filter(|(_, model)| !model.gaps.is_empty())
+        .map(|(position, model)| (position, model.gaps.clone()))
+        .collect();
+    if sources.is_empty() {
+        return;
+    }
+    let mut heirs: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+    for (position, model) in (0..).zip(&registry.models) {
         let delegated = model
             .inherits
             .iter()
@@ -132,16 +141,9 @@ fn pass_to_heirs(registry: &mut Registry) {
             heirs.entry(parent).or_default().push(position);
         }
     }
-    let sources: Vec<_> = registry
-        .models
-        .iter()
-        .enumerate()
-        .filter(|(_, model)| !model.gaps.is_empty())
-        .map(|(position, model)| (position, model.gaps.clone()))
-        .collect();
     for (source, gaps) in sources {
         for position in reachable(source, &heirs) {
-            let Some(model) = registry.models.get_mut(position) else {
+            let Some(model) = registry.models.get_mut(position as usize) else {
                 continue;
             };
             for gap in &gaps {
@@ -153,7 +155,7 @@ fn pass_to_heirs(registry: &mut Registry) {
     }
 }
 
-fn reachable(source: usize, heirs: &FxHashMap<usize, Vec<usize>>) -> BTreeSet<usize> {
+fn reachable(source: u32, heirs: &FxHashMap<u32, Vec<u32>>) -> BTreeSet<u32> {
     let mut found = BTreeSet::new();
     let mut waiting = vec![source];
     while let Some(position) = waiting.pop() {

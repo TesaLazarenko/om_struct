@@ -84,7 +84,7 @@ fn show_member(
     match model.member(name) {
         Lookup::Found(member) => {
             for step in member.definitions() {
-                print_step(&step);
+                print_definition(&step);
                 if with_source && let Some(extent) = step.extent() {
                     println!("{}\n", extent.text()?);
                 }
@@ -115,17 +115,19 @@ fn show_model(model: &ModelRef<'_>, with_source: bool) -> Result<(), om_struct::
             .delegation()
             .map_or_default(|parent| format!("  through {} of {}", parent.field, parent.model));
         println!("  {}: {}{through}", field.name(), field.kind());
-        field.definitions().for_each(|step| print_step(&step));
+        field.definitions().for_each(|step| print_definition(&step));
     }
     println!("\nmethods:");
     for method in model.methods() {
         println!("  {}{}", method.name(), method.signature());
-        method.definitions().for_each(|step| print_step(&step));
+        method
+            .definitions()
+            .for_each(|step| print_definition(&step));
     }
     Ok(())
 }
 
-fn print_step(step: &MemberDefinitionRef<'_>) {
+fn print_definition(step: &MemberDefinitionRef<'_>) {
     let detail = match step.content() {
         MemberContent::Field(field) => field.kind().to_owned(),
         MemberContent::Method(method) => method.signature().to_string(),

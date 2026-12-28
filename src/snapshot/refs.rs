@@ -7,9 +7,11 @@ use std::fmt;
 use std::path::Path;
 
 use super::Snapshot;
-use super::class::{ClassHandle, Member, ModelName};
+use super::class::{ClassHandle, ModelName};
 use super::extent::Extent;
+use crate::member::Member;
 use crate::member::MemberContent;
+use crate::member_table::Key;
 use crate::project::{Module, Unavailability};
 use crate::syntax::AutoInstall;
 use crate::text::Location;
@@ -162,7 +164,12 @@ impl<'v> DefinitionRef<'v> {
     /// The member written in this class under this name.
     #[must_use]
     pub fn member(&self, name: &str) -> Option<MemberDefinitionRef<'v>> {
-        let member = self.class.members.get(name)?;
+        self.member_with(Key::new(name))
+    }
+
+    /// The same for a name that is looked for in many classes.
+    pub(crate) fn member_with(&self, key: Key<'_>) -> Option<MemberDefinitionRef<'v>> {
+        let member = self.class.members.find(key)?;
         Some(MemberDefinitionRef {
             owner: *self,
             member,

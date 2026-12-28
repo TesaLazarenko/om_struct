@@ -3,32 +3,32 @@
 
 //! All definitions of all modules, before any view.
 
-mod build;
-mod cache;
+mod build_class;
 mod class;
 mod extent;
 mod loader;
+mod memory;
 mod prefetch;
+mod read_facts;
 mod refs;
+mod source;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::sync::Arc;
 
-pub(crate) use self::cache::{FileCache, Stamp};
 pub use self::class::ModelName;
-pub(crate) use self::class::{Class, ClassHandle, Member};
+pub(crate) use self::class::{Class, ClassHandle};
 pub use self::extent::Extent;
 pub(crate) use self::loader::BrokenFile;
-use self::loader::{Loaded, Loader};
-use self::prefetch::{is_any_changed, prefetch};
+use self::loader::Loaded;
+pub(crate) use self::memory::Memory;
 pub use self::refs::{Definition, DefinitionRef, MemberDefinitionRef, ModuleRef};
 use crate::error::Error;
 use crate::problem::Problem;
 use crate::project::{Layout, absolute, real_path};
 use crate::rules::Version;
-use crate::syntax::FileFacts;
 use crate::view::View;
 
 /// The definitions of all modules at one moment. Cloning is cheap; a snapshot is equal only to its
@@ -41,7 +41,8 @@ pub struct Snapshot {
 #[derive(Debug)]
 pub(crate) struct SnapshotData {
     pub(crate) layout: Arc<Layout>,
-    pub(crate) loaded: Loaded,
+    /// Shared with the previous snapshot when nothing changed since it.
+    pub(crate) loaded: Arc<Loaded>,
 }
 
 impl PartialEq for Snapshot {
@@ -59,16 +60,9 @@ impl Hash for Snapshot {
 }
 
 impl Snapshot {
-    pub(crate) fn read(layout: &Arc<Layout>, cache: &FileCache<FileFacts>) -> Self {
-        if cache.is_empty() {
-            prefetch(layout, cache);
-        }
-        let loaded = Loader::new(layout, cache).load_all();
+    pub(crate) fn read(layout: &Arc<Layout>, memory: &Memory) -> Self {
         Self {
-            data: Arc::new(SnapshotData {
-                layout: Arc::clone(layout),
-                loaded,
-            }),
+            data: Arc::new(memory.snapshot(layout)),
         }
     }
 
@@ -81,7 +75,7 @@ impl Snapshot {
     /// snapshot. New and changed manifests do not count.
     #[must_use]
     pub fn has_changed_files(&self) -> bool {
-        is_any_changed(&self.data.loaded.looked_for)
+        !source::changed(&self.data.loaded.sources).is_empty()
     }
 
     /// The version of Odoo.
@@ -131,10 +125,7 @@ impl Snapshot {
     #[must_use]
     pub fn module_of(&self, path: impl AsRef<Path>) -> Option<ModuleRef<'_>> {
         let path = real_path(&absolute(path.as_ref()));
-        let modules = self.data.layout.modules.values();
-        let owners = modules.filter(|module| path.starts_with(&module.real_path));
-        let nearest = owners.max_by_key(|module| module.real_path.components().count())?;
-        self.module(&nearest.name)
+        self.module(self.data.layout.owner(&path)?)
     }
 
     /// The class with this dotted name: `odoo.addons.sale.models.sale_order.SaleOrder`.

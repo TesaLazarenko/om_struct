@@ -266,8 +266,10 @@ dependencies = [
 
 [[package]]
 name = "om_struct"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
+ "hashbrown",
+ "memchr",
  "ruff_python_ast",
  "ruff_python_parser",
  "ruff_text_size",
@@ -277,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "om_struct_python"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "om_struct",
  "pyo3",

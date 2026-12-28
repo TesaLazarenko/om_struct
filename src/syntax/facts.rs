@@ -3,12 +3,14 @@
 
 //! What one file says, without anything learnt from other files or from the version of Odoo.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use crate::member::MethodFacts;
+use crate::member::Member;
+use crate::member::{MemberContent, MethodFacts};
+use crate::member_table::MemberTable;
 use crate::text::{Name, Place};
-use crate::value::{Argument, Value};
+use crate::value::{Argument, Attributes, Value};
 
 /// The facts of one Python file.
 #[derive(Debug, Default)]
@@ -61,7 +63,7 @@ pub(crate) enum Statement {
         line: u32,
     },
     /// `class …`.
-    Class(ClassFacts),
+    Class(Box<ClassFacts>),
     /// `name = other.name`.
     Alias { name: Name, target: Name },
     /// `name = 'value'`.
@@ -92,25 +94,57 @@ pub(crate) struct ClassFacts {
     /// Texts of base classes, dotted names where possible.
     pub(crate) bases: Vec<Name>,
     /// Values of the attributes that build a model.
-    pub(crate) attributes: Arc<BTreeMap<Name, Value>>,
-    pub(crate) members: Vec<WrittenMember>,
+    pub(crate) attributes: Attributes,
+    pub(crate) members: WrittenMembers,
     /// Whether code adds members with computed names.
     pub(crate) has_runtime_members: bool,
 }
 
-/// A name in a class body.
-#[derive(Debug)]
-pub(crate) struct WrittenMember {
-    pub(crate) name: Name,
-    pub(crate) place: Place,
-    pub(crate) content: WrittenContent,
+/// The members that a class body gives.
+#[derive(Debug, Default)]
+pub(crate) struct WrittenMembers {
+    /// All of them as far as one file tells: a call is taken for an attribute.
+    pub(crate) all: Arc<MemberTable>,
+    /// The calls with the positions of their members.
+    pub(crate) calls: Vec<(u32, CallFacts)>,
+}
+
+impl WrittenMembers {
+    /// Adds a member; a later one with the same name replaces it.
+    pub(super) fn set(&mut self, name: Name, place: Place, content: WrittenContent) {
+        let is_computed = matches!(content, WrittenContent::Computed);
+        let (content, call) = match content {
+            WrittenContent::Method(method) => (MemberContent::Method(method), None),
+            WrittenContent::Call(call) => (MemberContent::Attribute, Some(*call)),
+            WrittenContent::Attribute | WrittenContent::Computed => {
+                (MemberContent::Attribute, None)
+            }
+        };
+        let position = Arc::make_mut(&mut self.all).set(Member {
+            name,
+            place,
+            is_implicit: false,
+            is_computed,
+            content,
+        });
+        let is_replaced = |last: &(u32, CallFacts)| last.0 >= position;
+        if self.calls.last().is_some_and(is_replaced) {
+            self.calls.retain(|(other, _)| *other != position);
+        }
+        self.calls.extend(call.map(|call| (position, call)));
+    }
+
+    pub(super) fn shrink_to_fit(&mut self) {
+        Arc::make_mut(&mut self.all).shrink_to_fit();
+        self.calls.shrink_to_fit();
+    }
 }
 
 #[derive(Clone, Debug)]
 pub(crate) enum WrittenContent {
     Method(MethodFacts),
     /// A call of a dotted name; whether it is a field is known after imports are resolved.
-    Call(CallFacts),
+    Call(Box<CallFacts>),
     Attribute,
     /// Whatever code gives, perhaps a field or a function.
     Computed,
@@ -119,7 +153,7 @@ pub(crate) enum WrittenContent {
 #[derive(Clone, Debug)]
 pub(crate) struct CallFacts {
     pub(crate) callee: Name,
-    pub(crate) arguments: Vec<Argument>,
+    pub(crate) arguments: Arc<[Argument]>,
     /// Names in the arguments that other files may give.
     pub(crate) outer: Vec<Name>,
     pub(crate) has_unpack: bool,

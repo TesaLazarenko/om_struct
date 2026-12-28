@@ -80,6 +80,47 @@ class Order(models.Model):
 }
 
 #[test]
+fn a_new_folder_without_init_is_a_change() {
+    let sources = Sources::new("18.0").module(
+        "order",
+        &["base"],
+        "
+try:
+    from .extra.order import Order
+except ImportError:
+    pass
+",
+    );
+    let project = sources.project();
+    let old = project.snapshot();
+    assert_eq!(answer(old.view("order").unwrap().model("order")), "absent");
+    let _sources = sources.file(
+        "addons/order/extra/order.py",
+        "from odoo import models\n\nclass Order(models.Model):\n    _name = 'order'\n",
+    );
+    assert!(old.has_changed_files());
+    let new = project.snapshot();
+    assert_eq!(answer(new.view("order").unwrap().model("order")), "found");
+}
+
+#[test]
+fn files_of_a_broken_package_are_read_every_time() {
+    let sources = Sources::new("18.0")
+        .module("order", &["base"], "")
+        .file("addons/order/__init__.py", "from . import (\n")
+        .file("addons/order/other.py", "");
+    let project = sources.project();
+    let model = |snapshot: &om_struct::Snapshot| {
+        let view = snapshot.view("order").unwrap();
+        answer(view.model("stock.pack"))
+    };
+    let old = project.snapshot();
+    assert_eq!(model(&old), "absent");
+    let _sources = sources.file("addons/order/other.py", "name = 'stock.pack'\n");
+    assert_eq!(model(&project.snapshot()), "UnreadableFile");
+}
+
+#[test]
 fn a_snapshot_knows_whether_its_files_changed() {
     let sources = Sources::new("18.0")
         .module(

@@ -3,19 +3,17 @@
 
 //! Classes after their imports are resolved. They do not depend on a view.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::cache::Stamp;
 use super::extent::Extent;
-use crate::member::MemberContent;
+use crate::file_cache::Stamp;
+use crate::member_table::MemberTable;
 use crate::text::{Location, Name, Place};
-use crate::value::Value;
-use rustc_hash::FxHashMap;
+use crate::value::{Attributes, Value};
 
 /// The model that a class builds.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -50,52 +48,13 @@ pub(crate) struct Class {
     pub(crate) may_be_model: bool,
     pub(crate) has_conflict: bool,
     pub(crate) has_runtime_members: bool,
-    pub(crate) attributes: Arc<BTreeMap<Name, Value>>,
+    pub(crate) attributes: Attributes,
     pub(crate) model: ModelName,
     /// `_inherit`; `None` when it is computed.
     pub(crate) inherit: Option<Vec<Name>>,
     /// `_inherits` as pairs of a model and a field; `None` when it is computed.
     pub(crate) inherits: Option<Vec<(Name, Name)>>,
-    pub(crate) members: Members,
-}
-
-/// A name in a class.
-#[derive(Clone, Debug)]
-pub(crate) struct Member {
-    pub(crate) name: Name,
-    pub(crate) place: Place,
-    pub(crate) is_implicit: bool,
-    /// Whether an attribute gets its value from code, so it may be a field or a method.
-    pub(crate) is_computed: bool,
-    pub(crate) content: MemberContent,
-}
-
-/// Members in source order with a search by name.
-#[derive(Debug, Default)]
-pub(crate) struct Members {
-    items: Vec<Member>,
-    positions: FxHashMap<Name, usize>,
-}
-
-impl Members {
-    /// Adds a member, or replaces the one with the same name in its position.
-    pub(crate) fn set(&mut self, member: Member) {
-        let position = self.positions.get(&member.name).copied();
-        if let Some(other) = position.and_then(|position| self.items.get_mut(position)) {
-            *other = member;
-        } else {
-            self.positions.insert(member.name.clone(), self.items.len());
-            self.items.push(member);
-        }
-    }
-
-    pub(crate) fn get(&self, name: &str) -> Option<&Member> {
-        self.items.get(*self.positions.get(name)?)
-    }
-
-    pub(crate) fn iter(&self) -> std::slice::Iter<'_, Member> {
-        self.items.iter()
-    }
+    pub(crate) members: Arc<MemberTable>,
 }
 
 impl Class {
@@ -137,7 +96,11 @@ impl Class {
 }
 
 impl ClassHandle {
-    pub(crate) fn new(class: Class) -> Self {
+    /// The class will not change any more, so it keeps no spare room.
+    pub(crate) fn new(mut class: Class) -> Self {
+        if let Some(own) = Arc::get_mut(&mut class.members) {
+            own.shrink_to_fit();
+        }
         Self(Arc::new(class))
     }
 }

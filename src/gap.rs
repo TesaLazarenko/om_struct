@@ -9,27 +9,6 @@ use std::path::{Path, PathBuf};
 use crate::project::Unavailability;
 use crate::text::Name;
 
-/// Three answers to "does it exist".
-#[derive(Clone, Debug, PartialEq)]
-pub enum Lookup<T> {
-    /// It exists.
-    Found(T),
-    /// It does not exist.
-    Absent,
-    /// It is not found, but something that could define it was not understood.
-    Unknown(Vec<Gap>),
-}
-
-impl<T> Lookup<T> {
-    /// The value, if it is found.
-    pub fn found(self) -> Option<T> {
-        match self {
-            Self::Found(value) => Some(value),
-            _ => None,
-        }
-    }
-}
-
 /// Something that the sources do not tell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]

@@ -3,15 +3,17 @@
 
 //! A fingerprint of the structure that a view shows.
 
+use std::mem;
+
 use rustc_hash::FxHashSet;
 
+use super::arguments::FLAGS;
 use super::{Model, View};
-use crate::fingerprint::Digest;
+use crate::digest::Digest;
 use crate::gap::Gap;
-use crate::member::{FieldFacts, MemberContent, MethodFacts};
-use crate::rules::FLAGS;
-use crate::snapshot::{Class, ClassHandle, Member};
-use crate::value::Argument;
+use crate::member::{FieldFacts, Member, MemberContent, MethodFacts};
+use crate::snapshot::{Class, ClassHandle};
+use crate::value::{Argument, Value};
 
 impl View {
     /// A value that changes only when the structure does: modules, models, members or their
@@ -37,15 +39,10 @@ impl View {
         let registry = &self.data.registry;
         let mut classes: FxHashSet<&ClassHandle> = FxHashSet::default();
         let mut field_classes = classes.clone();
-        for model in registry
-            .positions
-            .values()
-            .filter_map(|at| registry.models.get(*at))
-        {
-            add_model(&mut digest, model);
+        for model in registry.models_by_name() {
+            add_model(&mut digest, model, &registry.classes);
             for class in model
-                .linearization
-                .iter()
+                .linearization(&registry.classes)
                 .filter(|class| classes.insert(class))
             {
                 add_class(&mut digest, class);
@@ -64,14 +61,14 @@ fn add_gap(digest: &mut Digest, gap: &Gap) {
     if let Gap::UnreadableFile { path, message, .. } = gap {
         digest.add((path, message));
     } else {
-        digest.add_text(gap);
+        digest.add(gap.to_string());
     }
 }
 
-fn add_model(digest: &mut Digest, model: &Model) {
+fn add_model(digest: &mut Digest, model: &Model, classes: &[ClassHandle]) {
     digest.add((&model.name, model.kind, &model.inherits));
-    digest.add(model.linearization.len());
-    for class in &model.linearization {
+    digest.add(model.linearization(classes).count());
+    for class in model.linearization(classes) {
         digest.add(&class.qualified_name);
     }
     for gap in &model.gaps {
@@ -93,7 +90,7 @@ fn add_class(digest: &mut Digest, class: &Class) {
 
 fn class_of_field(member: &Member) -> Option<&ClassHandle> {
     match &member.content {
-        MemberContent::Field(field) => Some(&field.class),
+        MemberContent::Field(field) => Some(field.class()),
         _ => None,
     }
 }
@@ -102,26 +99,31 @@ fn class_of_field(member: &Member) -> Option<&ClassHandle> {
 /// values of flags.
 fn add_field_class(digest: &mut Digest, class: &ClassHandle) {
     for class in std::iter::once(class).chain(&class.ancestry) {
-        let names: Vec<_> = class.members.iter().map(|member| &member.name).collect();
-        digest.add((&class.qualified_name, names));
+        digest.add((&class.qualified_name, class.members.iter().len()));
+        for member in class.members.iter() {
+            digest.add(&member.name);
+        }
     }
     for flag in FLAGS {
-        digest.add(class.attribute(flag).map(ToString::to_string));
+        add_optional(digest, class.attribute(flag));
     }
 }
 
 fn add_field(digest: &mut Digest, field: &FieldFacts) {
-    digest.add(("field", &field.class.qualified_name, &field.kind));
-    digest.add(field.has_unpack);
-    add_arguments(digest, &field.arguments);
+    digest.add(("field", &field.class().qualified_name, field.kind()));
+    digest.add(field.has_unpack());
+    add_arguments(digest, field.arguments());
 }
 
 fn add_method(digest: &mut Digest, method: &MethodFacts) {
-    digest.add(("method", method.binding(), method.signature().returns()));
-    digest.add_text(method.signature());
-    for parameter in method.signature().parameters() {
-        digest.add(&parameter.annotation);
+    let signature = method.signature();
+    digest.add(("method", method.binding(), signature.returns()));
+    digest.add(signature.parameters().len());
+    for parameter in signature.parameters() {
+        digest.add((&parameter.name, parameter.kind, &parameter.annotation));
+        add_optional(digest, parameter.default.as_ref());
     }
+    digest.add(method.decorators().len());
     for decorator in method.decorators() {
         digest.add((&decorator.name, decorator.has_unpack));
         add_arguments(digest, &decorator.arguments);
@@ -132,6 +134,37 @@ fn add_arguments(digest: &mut Digest, arguments: &[Argument]) {
     digest.add(arguments.len());
     for argument in arguments {
         digest.add(&argument.name);
-        digest.add_text(&argument.value);
+        add_value(digest, &argument.value);
+    }
+}
+
+fn add_optional(digest: &mut Digest, value: Option<&Value>) {
+    digest.add(value.is_some());
+    if let Some(value) = value {
+        add_value(digest, value);
+    }
+}
+
+fn add_value(digest: &mut Digest, value: &Value) {
+    digest.add(mem::discriminant(value));
+    match value {
+        Value::None => {}
+        Value::Bool(flag) => digest.add(flag),
+        Value::Int(number) => digest.add(number),
+        Value::Float(number) => digest.add(number.to_bits()),
+        Value::Str(text) | Value::Computed(text) => digest.add(text),
+        Value::List(items) | Value::Tuple(items) => {
+            digest.add(items.len());
+            for item in items {
+                add_value(digest, item);
+            }
+        }
+        Value::Dict(items) => {
+            digest.add(items.len());
+            for (key, value) in items {
+                add_value(digest, key);
+                add_value(digest, value);
+            }
+        }
     }
 }

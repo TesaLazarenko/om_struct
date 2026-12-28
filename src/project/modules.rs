@@ -5,21 +5,20 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
+use super::UnreadableManifest;
 use crate::rules::Version;
 use crate::syntax::ManifestFacts;
 use crate::text::Name;
 use rustc_hash::FxHashMap;
 
 /// A module with a readable manifest.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub(crate) struct Module {
     pub(crate) name: Name,
     pub(crate) path: Arc<Path>,
-    /// The path without symbolic links.
-    pub(crate) real_path: PathBuf,
     pub(crate) manifest: ManifestFacts,
     pub(crate) unavailable: Option<Unavailability>,
 }
@@ -60,47 +59,46 @@ impl fmt::Display for Unavailability {
 /// Marks the modules that Odoo would not load.
 pub(crate) fn mark_unavailable(
     modules: &mut BTreeMap<Name, Module>,
-    unreadable: &BTreeSet<Name>,
+    unreadable: &BTreeMap<Name, UnreadableManifest>,
     version: Version,
 ) {
     let mut search = Availability {
         modules,
         unreadable,
         version,
+        near_cycles: FxHashMap::default(),
         known: FxHashMap::default(),
     };
-    let names: Vec<_> = search.modules.keys().cloned().collect();
-    for name in &names {
-        search.reason(name);
-    }
-    let known = search.known;
-    for (name, module) in modules {
-        module.unavailable = known.get(name).cloned().flatten();
+    let reasons: Vec<_> = modules.keys().map(|name| search.reason(name)).collect();
+    for (module, reason) in modules.values_mut().zip(reasons) {
+        module.unavailable = reason;
     }
 }
 
 struct Availability<'m> {
     modules: &'m BTreeMap<Name, Module>,
-    unreadable: &'m BTreeSet<Name>,
+    unreadable: &'m BTreeMap<Name, UnreadableManifest>,
     version: Version,
-    known: FxHashMap<Name, Option<Unavailability>>,
+    /// Answers of [`Self::reaches_cycle`].
+    near_cycles: FxHashMap<&'m Name, bool>,
+    known: FxHashMap<&'m Name, Option<Unavailability>>,
 }
 
-impl Availability<'_> {
-    fn reason(&mut self, name: &Name) -> Option<Unavailability> {
+impl<'m> Availability<'m> {
+    fn reason(&mut self, name: &'m Name) -> Option<Unavailability> {
         if let Some(known) = self.known.get(name) {
             return known.clone();
         }
         let reason = self
             .own_reason(name)
             .or_else(|| self.dependency_reason(name));
-        self.known.insert(name.clone(), reason.clone());
+        self.known.insert(name, reason.clone());
         reason
     }
 
-    fn own_reason(&self, name: &Name) -> Option<Unavailability> {
+    fn own_reason(&mut self, name: &'m Name) -> Option<Unavailability> {
         let Some(module) = self.modules.get(name) else {
-            let is_unreadable = self.unreadable.contains(name);
+            let is_unreadable = self.unreadable.contains_key(name);
             return Some(if is_unreadable {
                 Unavailability::UnreadableManifest
             } else {
@@ -115,8 +113,24 @@ impl Availability<'_> {
         {
             return Some(Unavailability::ForeignVersion(version.clone()));
         }
-        self.depends_on_itself(name)
-            .then_some(Unavailability::Cycle)
+        let is_in_cycle = self.reaches_cycle(name) && self.depends_on_itself(name);
+        is_in_cycle.then_some(Unavailability::Cycle)
+    }
+
+    /// Whether the module is in a cycle or depends on one. A module that is still being checked
+    /// counts as such: whoever meets it again closes a cycle.
+    fn reaches_cycle(&mut self, name: &'m Name) -> bool {
+        if let Some(known) = self.near_cycles.get(name) {
+            return *known;
+        }
+        let Some(module) = self.modules.get(name) else {
+            return false;
+        };
+        self.near_cycles.insert(name, true);
+        let mut depends = module.manifest.depends.iter();
+        let found = depends.any(|dependency| self.reaches_cycle(dependency));
+        self.near_cycles.insert(name, found);
+        found
     }
 
     fn depends_on_itself(&self, name: &Name) -> bool {
@@ -136,7 +150,7 @@ impl Availability<'_> {
     }
 
     /// Never loops: a module inside a cycle has its own reason.
-    fn dependency_reason(&mut self, name: &Name) -> Option<Unavailability> {
+    fn dependency_reason(&mut self, name: &'m Name) -> Option<Unavailability> {
         let depends = &self.modules.get(name)?.manifest.depends;
         let broken = depends
             .iter()
@@ -155,48 +169,44 @@ pub(crate) fn load_order(modules: &BTreeMap<Name, Module>, version: Version) -> 
     };
     let mut order: Vec<_> = modules
         .keys()
-        .map(|name| (search.key(name), name.clone()))
+        .filter_map(|name| Some((search.key(name)?, name)))
         .collect();
-    order.sort();
-    order.into_iter().map(|(_, name)| name).collect()
+    order.sort_unstable();
+    order.into_iter().map(|(_, name)| name.clone()).collect()
 }
 
 /// Depth and the name to sort by. `base` is always the first.
-type LoadKey = (bool, usize, String);
+type LoadKey = (bool, usize, Name);
 
 struct LoadOrder<'m> {
     modules: &'m BTreeMap<Name, Module>,
     version: Version,
-    keys: FxHashMap<Name, LoadKey>,
+    keys: FxHashMap<&'m Name, LoadKey>,
 }
 
-impl LoadOrder<'_> {
-    fn key(&mut self, name: &Name) -> LoadKey {
+impl<'m> LoadOrder<'m> {
+    /// `None` when there is no such module.
+    fn key(&mut self, name: &'m Name) -> Option<LoadKey> {
         if let Some(key) = self.keys.get(name) {
-            return key.clone();
+            return Some(key.clone());
         }
-        let start = (&**name != "base", 0, name.to_string());
-        self.keys.insert(name.clone(), start.clone());
-        let modules = self.modules;
-        let depends = modules
-            .get(name)
-            .map_or(&[][..], |module| &module.manifest.depends);
-        let known = depends
-            .iter()
-            .filter(|dependency| modules.contains_key(*dependency));
-        let last = known
-            .map(|dependency| self.key(dependency))
+        let module = self.modules.get(name)?;
+        let start = (&**name != "base", 0, name.clone());
+        self.keys.insert(name, start.clone());
+        let depends = module.manifest.depends.iter();
+        let last = depends
+            .filter_map(|dependency| self.key(dependency))
             .max_by(|left, right| (left.1, &left.2).cmp(&(right.1, &right.2)));
         let key = match last {
             None => start,
             Some((_, depth, after))
                 if self.version.loads_tests_early() && name.starts_with("test_") =>
             {
-                (true, depth, format!("{after} {name}"))
+                (true, depth, format!("{after} {name}").into())
             }
-            Some((_, depth, _)) => (true, depth + 1, name.to_string()),
+            Some((_, depth, _)) => (true, depth + 1, name.clone()),
         };
-        self.keys.insert(name.clone(), key.clone());
-        key
+        self.keys.insert(name, key.clone());
+        Some(key)
     }
 }

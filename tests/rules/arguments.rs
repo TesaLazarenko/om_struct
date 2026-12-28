@@ -412,3 +412,40 @@ class Order(models.Model):
         assert_eq!(all.get(name).cloned(), body.argument(name));
     }
 }
+
+#[test]
+fn all_arguments_of_models_that_lead_to_each_other() {
+    let view = Sources::new("18.0")
+        .module(
+            "loop",
+            &["base"],
+            "
+class Left(models.Model):
+    _name = 'left'
+    _inherits = {'right': 'right_id'}
+
+    right_id = fields.Many2one('right')
+    size = fields.Integer(related='right_id.size', help='Left')
+    level = fields.Integer(related='right_id.left_id.level', tracking=True)
+
+class Right(models.Model):
+    _name = 'right'
+    _inherits = {'left': 'left_id'}
+
+    left_id = fields.Many2one('left')
+    size = fields.Integer(related='left_id.size', group_operator='max')
+    weight = fields.Integer(related='left_id.right_id.weight', digits=(16, 3))
+",
+        )
+        .view("loop");
+    for model in view.models() {
+        for field in model.fields() {
+            for (name, value) in field.arguments() {
+                let what = format!("{name} of {}.{}", model.name(), field.name());
+                assert_eq!(field.argument(&name), Some(value), "{what}");
+            }
+        }
+    }
+    let size = model(&view, "left").field("size").found().unwrap();
+    assert!(size.arguments().contains_key("group_operator"));
+}

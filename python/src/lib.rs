@@ -8,10 +8,15 @@
 
 mod definition;
 mod errors;
+mod gap;
 mod kinds;
-mod model;
+mod lookup;
+mod place;
+mod problem;
 mod project;
+mod signature;
 mod value;
+mod view;
 
 /// The compiled part of the package `om_struct`.
 #[pyo3::pymodule]
@@ -21,7 +26,9 @@ mod _native {
     const __version__: &str = env!("CARGO_PKG_VERSION");
 
     #[pymodule_export]
-    use crate::definition::{Definition, FieldFacts, MemberDefinition, MethodFacts, Module};
+    use crate::definition::{
+        Decorator, Definition, FieldFacts, MemberDefinition, MethodFacts, Module,
+    };
     #[pymodule_export]
     use crate::errors::{
         ChangedFileError, NotOdooError, OmStructError, UnknownModuleError,
@@ -29,11 +36,19 @@ mod _native {
         UnsupportedVersionError,
     };
     #[pymodule_export]
-    use crate::model::{Attribute, Delegation, Field, Linearization, Lookup, Method, Model, View};
+    use crate::gap::Gap;
+    #[pymodule_export]
+    use crate::lookup::Lookup;
+    #[pymodule_export]
+    use crate::place::{Extent, Location};
+    #[pymodule_export]
+    use crate::problem::Problem;
     #[pymodule_export]
     use crate::project::{Project, Snapshot};
     #[pymodule_export]
-    use crate::value::{
-        Argument, Computed, Decorator, Extent, Gap, Location, Parameter, Problem, Signature,
-    };
+    use crate::signature::{Parameter, Signature};
+    #[pymodule_export]
+    use crate::value::{Argument, Computed};
+    #[pymodule_export]
+    use crate::view::{Attribute, Delegation, Field, Linearization, Method, Model, View};
 }

@@ -31,6 +31,6 @@ pub(crate) fn python_files(folder: &Path, is_skipped: impl Fn(&Path) -> bool) ->
             }
         }
     }
-    found.sort();
+    found.sort_unstable_by(|left, right| left.as_os_str().cmp(right.as_os_str()));
     found
 }

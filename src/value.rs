@@ -35,7 +35,38 @@ pub enum Value {
     Computed(Name),
 }
 
+/// Values of names; a class has too few of them for a map.
+#[derive(Clone, Debug)]
+pub(crate) struct Attributes(Arc<[(Name, Value)]>);
+
+impl Attributes {
+    pub(crate) fn get(&self, name: &str) -> Option<&Value> {
+        let found = self.0.iter().find(|(known, _)| **known == *name);
+        found.map(|(_, value)| value)
+    }
+}
+
+impl FromIterator<(Name, Value)> for Attributes {
+    fn from_iter<Items: IntoIterator<Item = (Name, Value)>>(items: Items) -> Self {
+        Self(items.into_iter().collect())
+    }
+}
+
 impl Value {
+    /// The names in a list, tuple or single string; `None` when some of them are computed.
+    pub(crate) fn names(&self) -> Option<Vec<Name>> {
+        match self {
+            Self::Str(name) if name.is_empty() => Some(Vec::new()),
+            Self::Str(name) => Some(vec![name.clone()]),
+            Self::List(items) | Self::Tuple(items) => items
+                .iter()
+                .map(|item| item.as_str().map(Name::from))
+                .collect(),
+            Self::Computed(_) => None,
+            _ => Some(Vec::new()),
+        }
+    }
+
     /// The string, if the value is one.
     #[must_use]
     pub fn as_str(&self) -> Option<&str> {

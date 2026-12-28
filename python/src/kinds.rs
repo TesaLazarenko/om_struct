@@ -7,9 +7,9 @@ use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 
 /// A member of an enumeration by both names.
-pub(crate) struct Kind(&'static str, &'static str);
+pub(crate) struct EnumMember(&'static str, &'static str);
 
-impl<'py> IntoPyObject<'py> for Kind {
+impl<'py> IntoPyObject<'py> for EnumMember {
     type Target = PyAny;
     type Output = Bound<'py, PyAny>;
     type Error = PyErr;
@@ -22,7 +22,7 @@ impl<'py> IntoPyObject<'py> for Kind {
     }
 }
 
-impl<T> From<&om_struct::Lookup<T>> for Kind {
+impl<T> From<&om_struct::Lookup<T>> for EnumMember {
     fn from(lookup: &om_struct::Lookup<T>) -> Self {
         let name = match lookup {
             om_struct::Lookup::Found(_) => "FOUND",
@@ -33,7 +33,7 @@ impl<T> From<&om_struct::Lookup<T>> for Kind {
     }
 }
 
-impl From<om_struct::ModelKind> for Kind {
+impl From<om_struct::ModelKind> for EnumMember {
     fn from(kind: om_struct::ModelKind) -> Self {
         let name = match kind {
             om_struct::ModelKind::Regular => "REGULAR",
@@ -44,7 +44,7 @@ impl From<om_struct::ModelKind> for Kind {
     }
 }
 
-impl From<om_struct::Binding> for Kind {
+impl From<om_struct::Binding> for EnumMember {
     fn from(binding: om_struct::Binding) -> Self {
         let name = match binding {
             om_struct::Binding::Instance => "INSTANCE",
@@ -56,7 +56,7 @@ impl From<om_struct::Binding> for Kind {
     }
 }
 
-impl From<om_struct::ParameterKind> for Kind {
+impl From<om_struct::ParameterKind> for EnumMember {
     fn from(kind: om_struct::ParameterKind) -> Self {
         let name = match kind {
             om_struct::ParameterKind::PositionalOnly => "POSITIONAL_ONLY",

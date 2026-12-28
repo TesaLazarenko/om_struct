@@ -3,13 +3,16 @@
 
 //! The only place that knows the parser: turns a text into facts.
 
-mod bindings;
-mod class;
+mod class_body;
 mod evaluate;
 mod facts;
+mod known_values;
 mod manifest;
-mod module;
-mod names;
+mod module_body;
+mod name_changes;
+mod shared;
+mod source_text;
+mod statements;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -18,26 +21,27 @@ use ruff_python_ast::{ModModule, PySourceType, PythonVersion};
 use ruff_python_parser::{ParseOptions, Parsed, parse_unchecked};
 use ruff_text_size::Ranged;
 
-use self::bindings::Bindings;
-use self::evaluate::Source;
 pub use self::facts::AutoInstall;
 pub(crate) use self::facts::{
     Breakage, CallFacts, ClassFacts, Condition, FileFacts, ManifestFacts, Statement, Step,
-    SyntaxProblem, WrittenContent,
+    SyntaxProblem, WrittenMembers,
 };
 pub(crate) use self::manifest::{parse_manifest, parse_series};
+use self::name_changes::NameChanges;
+pub(crate) use self::shared::Shared;
+use self::source_text::SourceText;
 use crate::rules::dotted_class_name;
 use crate::text::Name;
 
 /// Reads a Python file. A broken file still gives the part that the parser understood.
-pub(crate) fn parse_file(text: &str) -> FileFacts {
+pub(crate) fn parse_file(text: &str, shared: &Shared) -> FileFacts {
     let module = parsed(text);
-    let source = Source::new(text);
-    let bindings = Bindings::of(module.suite());
+    let source = SourceText::new(text, shared);
+    let changes = NameChanges::of(module.suite());
     FileFacts {
-        steps: module::steps(&source, module.suite(), &bindings),
-        unclear: Arc::new(bindings.unclear()),
-        has_many_stars: bindings.stars > 1,
+        steps: module_body::steps(&source, module.suite(), &changes),
+        unclear: Arc::new(changes.unclear()),
+        has_many_stars: changes.stars > 1,
         breakage: first_error(&module, &source).map(|problem| Breakage {
             line: problem.line,
             message: problem.message,
@@ -55,7 +59,7 @@ fn parsed(text: &str) -> Parsed<ModModule> {
         .unwrap_or_else(|| ruff_python_parser::parse_unchecked_source("", PySourceType::Python))
 }
 
-fn first_error(module: &Parsed<ModModule>, source: &Source<'_>) -> Option<SyntaxProblem> {
+fn first_error(module: &Parsed<ModModule>, source: &SourceText<'_>) -> Option<SyntaxProblem> {
     module.errors().first().map(|error| SyntaxProblem {
         line: source.line(error.range()),
         message: error.error.to_string().into(),

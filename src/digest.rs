@@ -3,7 +3,6 @@
 
 //! Short values that change together with what they are made from.
 
-use std::fmt::Display;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// Collects the parts of a fingerprint. Equal parts give an equal value in every process that
@@ -19,11 +18,6 @@ impl Digest {
 
     pub(crate) fn add(&mut self, part: impl Hash) {
         part.hash(&mut self.0);
-    }
-
-    /// Adds a value as it is printed.
-    pub(crate) fn add_text(&mut self, part: &impl Display) {
-        self.add(part.to_string());
     }
 
     pub(crate) fn finish(&self) -> u64 {

@@ -5,16 +5,19 @@
 
 use ruff_python_ast::{Expr, Stmt};
 
-use super::evaluate::{Scope, Source, evaluate, evaluate_literal};
+use super::evaluate::{Scope, evaluate, evaluate_literal};
 use super::facts::{AutoInstall, ManifestFacts, SyntaxProblem};
 use super::parsed;
+use super::shared::Shared;
+use super::source_text::SourceText;
 use crate::text::Name;
 use crate::value::Value;
 
 /// Reads a manifest: a file with one dictionary literal.
 pub(crate) fn parse_manifest(text: &str) -> Result<ManifestFacts, SyntaxProblem> {
     let module = parsed(text);
-    let source = Source::new(text);
+    let shared = Shared::default();
+    let source = SourceText::new(text, &shared);
     if let Some(problem) = super::first_error(&module, &source) {
         return Err(problem);
     }
@@ -80,7 +83,8 @@ fn names(value: Option<&Value>) -> Option<Vec<Name>> {
 /// The series from `version_info = (18, 0, …)` of `release.py`, for example `18.0`.
 pub(crate) fn parse_series(text: &str) -> Option<Name> {
     let module = parsed(text);
-    let source = Source::new(text);
+    let shared = Shared::default();
+    let source = SourceText::new(text, &shared);
     module.suite().iter().find_map(|statement| {
         let Stmt::Assign(assignment) = statement else {
             return None;

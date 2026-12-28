@@ -4,10 +4,11 @@
 //! Everything that differs between the supported versions of Odoo.
 
 use std::fmt;
+use std::sync::Arc;
 
 use crate::snapshot::ModelName;
 use crate::text::Name;
-use crate::value::Value;
+use crate::value::{Argument, Value};
 
 /// A supported version of Odoo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -26,17 +27,24 @@ pub enum Version {
 /// The fields that keep who changed a record and when.
 const LOG_FIELDS: [&str; 4] = ["create_uid", "create_date", "write_uid", "write_date"];
 
-/// Parameters of a field that always have a value, at least the one of the field class.
-pub(crate) const FLAGS: [&str; 5] = ["store", "readonly", "required", "copy", "company_dependent"];
-
 /// A field that Odoo adds to a class by itself.
 pub(crate) struct ImplicitField {
-    pub(crate) name: &'static str,
+    pub(crate) name: Name,
     /// The class in `odoo.fields`.
     pub(crate) class: &'static str,
-    pub(crate) arguments: Vec<(&'static str, Value)>,
+    pub(crate) arguments: Arc<[Argument]>,
     /// Whether it replaces a field of the same name in the class body.
     pub(crate) replaces: bool,
+    /// Whether only models with `_log_access` have it.
+    pub(crate) is_log: bool,
+}
+
+fn named(arguments: impl IntoIterator<Item = (&'static str, Value)>) -> Arc<[Argument]> {
+    let arguments = arguments.into_iter().map(|(name, value)| Argument {
+        name: Some(name.into()),
+        value,
+    });
+    arguments.collect()
 }
 
 /// What a class body says about its model.
@@ -132,7 +140,7 @@ impl Version {
 
     /// The model that a class builds and the models it inherits from, as the metaclass decides.
     pub(crate) fn model_name(self, class: &WrittenModel<'_>) -> ModelName {
-        let inherit = class.inherit.map_or(Some(Vec::new()), names);
+        let inherit = class.inherit.map_or(Some(Vec::new()), Value::names);
         let single = class
             .inherit
             .and_then(Value::as_str)
@@ -163,20 +171,19 @@ impl Version {
     }
 
     /// The fields that the metaclass adds to a class that declares a model with a table.
-    pub(crate) fn implicit_fields(self, has_log_access: bool) -> Vec<ImplicitField> {
+    pub(crate) fn implicit_fields(self) -> Vec<ImplicitField> {
         let mut fields = Vec::new();
         if !self.has_new_orm() {
             fields.push(ImplicitField {
-                name: "id",
+                name: "id".into(),
                 class: "Id",
-                arguments: vec![("automatic", Value::Bool(true))],
+                arguments: named([("automatic", Value::Bool(true))]),
                 replaces: true,
+                is_log: false,
             });
             fields.push(self.display_name());
         }
-        if has_log_access {
-            fields.extend(LOG_FIELDS.into_iter().map(|name| self.log_field(name)));
-        }
+        fields.extend(LOG_FIELDS.into_iter().map(|name| self.log_field(name)));
         fields
     }
 
@@ -190,10 +197,11 @@ impl Version {
             arguments.push(("search", Value::Str("_search_display_name".into())));
         }
         ImplicitField {
-            name: "display_name",
+            name: "display_name".into(),
             class: "Char",
-            arguments,
+            arguments: named(arguments),
             replaces: false,
+            is_log: false,
         }
     }
 
@@ -217,10 +225,11 @@ impl Version {
         }
         let class = if is_user { "Many2one" } else { "Datetime" };
         ImplicitField {
-            name,
+            name: name.into(),
             class,
-            arguments,
+            arguments: named(arguments),
             replaces: false,
+            is_log: true,
         }
     }
 
@@ -240,32 +249,32 @@ impl Version {
     ) -> Option<Value> {
         let is_given = |name| written(name).is_some_and(|value| value.truth() != Some(false));
         let is_true = |name| written(name).and_then(Value::truth) == Some(true);
-        let is_related = is_given("related");
-        let is_computed = is_given("compute") && !(self >= Self::V20 && is_related);
-        let is_company_dependent = is_given("company_dependent");
+        let is_related = || is_given("related");
+        let is_computed = || is_given("compute") && !(self >= Self::V20 && is_related());
+        let is_company_dependent = || is_given("company_dependent");
         // `base_sparse_field` keeps such fields inside another one.
-        let is_sparse = is_given("sparse");
+        let is_sparse = || is_given("sparse");
         let derived = match argument {
-            "store" => (is_computed || is_related).then_some(false),
-            "readonly" if is_computed => Some(!is_given("inverse")),
-            "readonly" => is_related.then_some(true),
+            "store" => (is_computed() || is_related()).then_some(false),
+            "readonly" if is_computed() => Some(!is_given("inverse")),
+            "readonly" => is_related().then_some(true),
             "copy" => {
                 let is_editable =
                     is_true("store") && written("readonly").and_then(Value::truth) == Some(false);
                 let is_reset = field == "state"
-                    || is_related
-                    || is_company_dependent
-                    || is_sparse
-                    || (is_computed && !is_editable);
+                    || is_related()
+                    || is_company_dependent()
+                    || is_sparse()
+                    || (is_computed() && !is_editable);
                 is_reset.then_some(false)
             }
             _ => None,
         };
         match argument {
-            "store" if is_sparse || (self == Self::V17 && is_company_dependent) => {
+            "store" if is_sparse() || (self == Self::V17 && is_company_dependent()) => {
                 Some(Value::Bool(false))
             }
-            "compute" if self >= Self::V20 && is_related => None,
+            "compute" if self >= Self::V20 && is_related() => None,
             _ if argument.starts_with("sanitize") && self.sanitizes_for_emails(written) => {
                 self.sanitizing_for_emails(argument, written(argument))
             }
@@ -320,20 +329,6 @@ impl Version {
 impl fmt::Display for Version {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.series())
-    }
-}
-
-/// The names in a list, tuple or single string; `None` when some of them are computed.
-pub(crate) fn names(value: &Value) -> Option<Vec<Name>> {
-    match value {
-        Value::Str(name) if name.is_empty() => Some(Vec::new()),
-        Value::Str(name) => Some(vec![name.clone()]),
-        Value::List(items) | Value::Tuple(items) => items
-            .iter()
-            .map(|item| item.as_str().map(Name::from))
-            .collect(),
-        Value::Computed(_) => None,
-        _ => Some(Vec::new()),
     }
 }
 

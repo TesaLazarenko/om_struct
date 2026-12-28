@@ -7,30 +7,35 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::Layout;
-use crate::files::python_files;
-use crate::fingerprint::Digest;
-use crate::snapshot::Stamp;
+use crate::digest::Digest;
+use crate::file_cache::Stamp;
+use crate::python_files::python_files;
 use crate::text::Name;
+use crate::threads;
 
 impl Layout {
     /// Paths, sizes and times of change of all Python files of the modules and of Odoo itself.
     pub(super) fn files_fingerprint(&self, modules: &BTreeSet<Name>) -> u64 {
-        let mut digest = Digest::new();
         let core = self.odoo.join("odoo");
-        add_folder(&mut digest, &core, &core.join("addons"));
+        let mut folders = vec![(&*core, core.join("addons"))];
+        let known = modules.iter().filter_map(|name| self.modules.get(name));
+        folders.extend(known.map(|module| (&*module.path, module.path.join("static"))));
+        let files = threads::map(&folders, |(folder, skipped)| folder_digest(folder, skipped));
+
+        let mut digest = Digest::new();
         for name in modules {
-            digest.add(name);
-            if let Some(module) = self.modules.get(name) {
-                digest.add(module.unavailable.is_some());
-                add_folder(&mut digest, &module.path, &module.path.join("static"));
-            }
+            let module = self.modules.get(name);
+            digest.add((name, module.map(|module| module.unavailable.is_some())));
         }
+        digest.add(files);
         digest.finish()
     }
 }
 
-fn add_folder(digest: &mut Digest, folder: &Path, skipped: &Path) {
+fn folder_digest(folder: &Path, skipped: &Path) -> u64 {
+    let mut digest = Digest::new();
     for path in python_files(folder, |folder| folder == skipped) {
-        digest.add((&path, Stamp::of(&path)));
+        digest.add((path.as_os_str(), Stamp::of(&path)));
     }
+    digest.finish()
 }
