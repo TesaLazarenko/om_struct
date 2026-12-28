@@ -8,12 +8,16 @@ sources=$(cd "$1" && pwd)
 oca=$(cd "$2" && pwd)
 cd "$(dirname "$0")/../.."
 environment=target/oracle/venv-oca
-if [ ! -d "$environment" ]; then
-    uv venv -q --python 3.12 "$environment"
+# The mark is made after all packages: an installation that stopped is continued.
+if [ ! -f "$environment/complete" ]; then
+    [ -d "$environment" ] || uv venv -q --python 3.12 "$environment"
+    mkdir -p target/oracle
     grep -viE '^(psycopg2|python-ldap)' "$sources/20.0/requirements.txt" >target/oracle/requirements-oca.txt
     uv pip install -q --python "$environment/bin/python" -r target/oracle/requirements-oca.txt \
-        psycopg2-binary google-auth phonenumbers bokeh mpld3 pandas \
-        fastapi email-validator python-multipart a2wsgi parse-accept-language ujson
+        psycopg2-binary==2.9.13 google-auth==2.63.7 phonenumbers==9.0.46 \
+        bokeh==3.10.2 mpld3==0.5.12 pandas==3.0.6 fastapi==0.168.5 email-validator==2.4.0 \
+        python-multipart==0.0.37 a2wsgi==1.10.11 parse-accept-language==0.1.2 ujson==6.1.0
+    touch "$environment/complete"
 fi
 set --
 for repository in "$oca"/*/; do
@@ -21,5 +25,8 @@ for repository in "$oca"/*/; do
 done
 # No network: a module may try to download something while it is imported.
 PYTHONHASHSEED=0 unshare -rn "$environment/bin/python" tests/oracle/dump.py "$sources/19.0" target/oracle/oca-19.0 \
-    --stub-missing --preload pandas --preload bokeh.plotting --jobs 6 "$@" 2>target/oracle/oca-errors.log
-OM_STRUCT_ODOO_SOURCES=$sources OM_STRUCT_OCA=$oca cargo test --release --test oracle oca -- --ignored --nocapture
+    --stub-missing --preload pandas --preload bokeh.plotting --jobs 6 "$@" 2>target/oracle/oca-errors.log || {
+    tail -20 target/oracle/oca-errors.log >&2
+    exit 1
+}
+OM_STRUCT_ODOO_SOURCES=$sources OM_STRUCT_OCA=$oca cargo test --profile quick --test oracle oca_ -- --ignored --nocapture

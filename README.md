@@ -166,15 +166,24 @@ flowchart LR
 
 ## Розробка
 
+Після кожної зміни, близько секунди тестів:
+
 ```bash
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-Тести пакета Python (потрібен [uv](https://docs.astral.sh/uv/)):
+Після зміни пакета Python чи того, що він віддає (потрібен [uv](https://docs.astral.sh/uv/)):
 
 ```bash
 cd python && uv run pytest
 ```
+
+Пакет перебудовується сам після зміни коду на Rust. Тести йдуть паралельно; `-n 0` запускає їх по одному, наприклад
+щоб налагоджувати. Порівняння з командою `structure` Odoo пропускаються, доки `OM_STRUCT_ODOO_SOURCES` не вказує на
+каталог із клонами Odoo.
+
+Після зміни правил, за якими бібліотека читає код, і перед випуском запустіть
+[звірку зі справжньою Odoo](tests/oracle/README.md).
 
 ### Новий випуск
 

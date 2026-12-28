@@ -6,10 +6,13 @@
 mod build_class;
 mod class;
 mod extent;
+mod history;
 mod loader;
 mod memory;
 mod prefetch;
 mod read_facts;
+mod record;
+mod redo;
 mod refs;
 mod source;
 

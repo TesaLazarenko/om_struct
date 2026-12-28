@@ -105,16 +105,14 @@ impl Loader<'_> {
             add_service_attributes(&mut class, version.service_attributes());
         }
         let is_registered = facts.attributes.get("_register") != Some(&Value::Bool(false));
-        let Some(module) = file.module.clone().filter(|_| is_model && is_registered) else {
+        if file.module.is_none() || !is_model || !is_registered {
             return ClassHandle::new(class);
-        };
+        }
         self.describe_model(&mut class);
         let handle = ClassHandle::new(class);
-        self.loaded
-            .definitions
-            .entry(module)
-            .or_default()
-            .push(handle.clone());
+        if let Some(segment) = self.segment() {
+            segment.models.push(handle.clone());
+        }
         handle
     }
 

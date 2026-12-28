@@ -108,16 +108,24 @@ fn files_of_a_broken_package_are_read_every_time() {
     let sources = Sources::new("18.0")
         .module("order", &["base"], "")
         .file("addons/order/__init__.py", "from . import (\n")
-        .file("addons/order/other.py", "");
+        .file("addons/order/other.py", "")
+        .file(
+            "addons/order/migrations/1.0/post.py",
+            "NAME = 'res.partner'\n",
+        );
     let project = sources.project();
-    let model = |snapshot: &om_struct::Snapshot| {
+    let pack = |snapshot: &om_struct::Snapshot| {
         let view = snapshot.view("order").unwrap();
         answer(view.model("stock.pack"))
     };
     let old = project.snapshot();
-    assert_eq!(model(&old), "absent");
+    assert_eq!(pack(&old), "absent");
+    // Migrations are never imported, so a broken `__init__` does not involve them.
+    let view = old.view("order").unwrap();
+    let partner = model(&view, "res.partner");
+    assert_eq!(answer(partner.member("nothing")), "absent");
     let _sources = sources.file("addons/order/other.py", "name = 'stock.pack'\n");
-    assert_eq!(model(&project.snapshot()), "UnreadableFile");
+    assert_eq!(pack(&project.snapshot()), "UnreadableFile");
 }
 
 #[test]
@@ -173,20 +181,6 @@ fn only_the_syntax_layer_knows_the_parser() {
 }
 
 #[test]
-fn a_broken_init_does_not_involve_migrations() {
-    let view = Sources::new("18.0")
-        .module("order", &["base"], "")
-        .file("addons/order/__init__.py", "from . import (\n")
-        .file(
-            "addons/order/migrations/1.0/post.py",
-            "NAME = 'res.partner'\n",
-        )
-        .view("order");
-    let partner = model(&view, "res.partner");
-    assert_eq!(answer(partner.member("nothing")), "absent");
-}
-
-#[test]
 fn a_file_in_utf_16() {
     let text: Vec<u8> = "class Order(models.Model):\n    _name = 'order'\n"
         .encode_utf16()
@@ -220,4 +214,27 @@ fn a_folder_that_python_cannot_import() {
         .snapshot();
     assert!(snapshot.module("order").is_some());
     assert!(snapshot.module("order.bak").is_none());
+}
+
+#[test]
+fn a_refreshed_project_forgets_a_removed_file() {
+    let sources = Sources::new("18.0")
+        .module("order", &["base"], "")
+        .file("addons/order/__init__.py", "from . import models, extra\n")
+        .file(
+            "addons/order/extra.py",
+            "from odoo import models\nclass Extra(models.Model):\n    _name = 'extra'\n",
+        );
+    let mut project = sources.project();
+    let extra = |project: &om_struct::Project| {
+        let view = project.snapshot().view("order").unwrap();
+        answer(view.model("extra"))
+    };
+    assert_eq!(extra(&project), "found");
+    fs::remove_file(sources.path("addons/order/extra.py")).unwrap();
+    project.refresh().unwrap();
+    assert_eq!(extra(&project), "UnreadableFile");
+    let _sources = sources.file("addons/order/__init__.py", "from . import models\n");
+    project.refresh().unwrap();
+    assert_eq!(extra(&project), "absent");
 }

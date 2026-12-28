@@ -68,7 +68,7 @@ def definition_facts(definitions: list[MemberDefinition]) -> Iterator[str]:
 @pytest.mark.parametrize("version", ["17.0", "18.0", "19.0", "20.0"])
 def test_sale(odoo_sources: Path, version: str) -> None:
     odoo = odoo_sources / version
-    command = ["cargo", "run", "-q", "--release", "--example", "dump", str(odoo), "sale"]
+    command = ["cargo", "run", "-q", "--profile", "quick", "--example", "dump", str(odoo), "sale"]
     expected = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True)
     view = Project(odoo).snapshot().view("sale")
     found = [line for model in view.models for line in model_facts(model)]

@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use super::build_class::FieldClass;
 use super::class::ClassHandle;
+use super::history::{History, Replacement, Trace};
 use super::read_facts::{read_facts, unreadable};
 use super::source::{Source, Sources};
 use crate::file_cache::{FileCache, Stamp};
@@ -28,7 +29,7 @@ const NOT_IMPORTED: [&str; 5] = ["tests", "static", "migrations", "upgrades", "n
 const MAX_REEXPORTS: usize = 32;
 
 /// A Python file that was not understood completely.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct BrokenFile {
     /// The addons module; `None` for files of Odoo itself.
     pub(crate) module: Option<Name>,
@@ -52,11 +53,22 @@ pub(crate) struct Loaded {
     pub(crate) patches: BTreeMap<Name, Arc<Path>>,
     /// Modules that add members to classes from other files, with the dotted names of these.
     pub(crate) extended_classes: BTreeMap<Name, BTreeSet<Name>>,
+    /// What a next loading after a change of files starts from.
+    pub(super) history: History,
+    pub(super) namespaces: FxHashMap<Name, Arc<Names>>,
+    pub(super) unclear: FxHashMap<Name, Arc<BTreeSet<Name>>>,
+    pub(super) implicit: Option<Implicit>,
 }
+
+/// The names of a module with what they stand for.
+pub(super) type Names = FxHashMap<Name, Target>;
+
+/// The fields that Odoo adds to models.
+pub(super) type Implicit = Arc<[(ImplicitField, FieldFacts)]>;
 
 /// What a name in a module stands for.
 #[derive(Clone, Debug, PartialEq)]
-enum Target {
+pub(super) enum Target {
     Module(Name),
     Class(ClassHandle),
     /// `name` of `module`; looked up only when it is needed.
@@ -89,19 +101,39 @@ pub(super) struct FileContext {
     is_package: bool,
 }
 
+/// A file that is running.
+pub(super) struct Frame {
+    pub(super) id: usize,
+    pub(super) trace: Trace,
+}
+
 pub(super) struct Loader<'l> {
     pub(super) layout: &'l Layout,
     cache: &'l FileCache<FileFacts>,
-    namespaces: FxHashMap<Name, FxHashMap<Name, Target>>,
+    pub(super) namespaces: FxHashMap<Name, Arc<Names>>,
     /// Names of each file through which no constant is known, see [`FileFacts::unclear`].
-    unclear: FxHashMap<Name, Arc<BTreeSet<Name>>>,
+    pub(super) unclear: FxHashMap<Name, Arc<BTreeSet<Name>>>,
     /// What is known about the disk without looking at it.
     known: Sources,
     shared: Shared,
     /// The fields that Odoo adds to models; found when the first model needs them.
-    pub(super) implicit: Option<Arc<[(ImplicitField, FieldFacts)]>>,
+    pub(super) implicit: Option<Implicit>,
     pub(super) field_classes: FxHashMap<ClassHandle, Arc<FieldClass>>,
     pub(super) loaded: Loaded,
+    /// The files that are running, the innermost last.
+    pub(super) running: Vec<Frame>,
+    /// Set while one file runs again after a change.
+    pub(super) redo: Option<Redo>,
+}
+
+/// How far a file that runs again has come.
+pub(super) struct Redo {
+    pub(super) id: usize,
+    /// How many runs had ended when the file was at this point for the first time.
+    pub(super) now: u32,
+    /// How many of its children it has met.
+    pub(super) child: usize,
+    pub(super) has_failed: bool,
 }
 
 impl<'l> Loader<'l> {
@@ -116,6 +148,8 @@ impl<'l> Loader<'l> {
             implicit: None,
             field_classes: FxHashMap::default(),
             loaded: Loaded::default(),
+            running: Vec::new(),
+            redo: None,
         }
     }
 
@@ -124,6 +158,16 @@ impl<'l> Loader<'l> {
         for name in &self.layout.order {
             self.import_addon(&format!("odoo.addons.{name}"));
         }
+        self.finish()
+    }
+
+    pub(super) fn finish(mut self) -> Loaded {
+        let history = std::mem::take(&mut self.loaded.history);
+        history.fill(&mut self.loaded);
+        self.loaded.history = history;
+        self.loaded.namespaces = self.namespaces;
+        self.loaded.unclear = self.unclear;
+        self.loaded.implicit = self.implicit;
         self.loaded
     }
 
@@ -175,7 +219,7 @@ impl<'l> Loader<'l> {
             let Target::Module(module) = current else {
                 return None;
             };
-            is_unclear |= self.is_unclear(&module, part);
+            is_unclear |= self.read(&module, part).is_unclear;
             current = self.resolve(Target::Member {
                 module,
                 name: part.into(),
@@ -184,7 +228,7 @@ impl<'l> Loader<'l> {
         Some(current.or_other(is_unclear))
     }
 
-    fn is_unclear(&self, file: &Name, name: &str) -> bool {
+    pub(super) fn is_unclear(&self, file: &Name, name: &str) -> bool {
         let names = self.unclear.get(file);
         names.is_some_and(|names| names.contains(name))
     }
@@ -196,7 +240,7 @@ impl<'l> Loader<'l> {
 
     /// Makes a name as unclear as the one of another file or of this one that it stands for.
     fn follow_unclear(&mut self, file: &FileContext, name: &Name, source: &Name, original: &str) {
-        if self.is_unclear(source, original) {
+        if self.read(source, original).is_unclear {
             self.mark_unclear(file, name);
         }
     }
@@ -212,13 +256,9 @@ impl<'l> Loader<'l> {
             if !is_addon(module) {
                 self.run(module);
             }
-            is_unclear |= self.is_unclear(module, name);
-            let found = self
-                .namespaces
-                .get(module)
-                .and_then(|names| names.get(name))
-                .cloned();
-            current = match found {
+            let answer = self.read(module, name);
+            is_unclear |= answer.is_unclear;
+            current = match answer.target {
                 Some(next) if next != current => next,
                 _ => {
                     let child: Name = format!("{module}.{name}").into();
@@ -238,7 +278,7 @@ impl<'l> Loader<'l> {
     }
 
     /// `None` for a name that is not in the directories of Odoo and of the modules.
-    fn source(&mut self, dotted: &Name) -> Option<Source> {
+    pub(super) fn source(&mut self, dotted: &Name) -> Option<Source> {
         if let Some(source) = self.loaded.sources.get(dotted) {
             return Some(source.clone());
         }
@@ -267,8 +307,9 @@ impl<'l> Loader<'l> {
 
     /// Runs a module of addons after the packages that hold it.
     fn import_addon(&mut self, dotted: &str) {
-        // The packages that hold it have run before it.
-        if self.namespaces.contains_key(dotted) {
+        // The packages that hold it have run before it. A file that runs again meets them
+        // all anew, to check that they come in the same order.
+        if self.redo.is_none() && self.namespaces.contains_key(dotted) {
             return;
         }
         let Some(rest) = dotted.strip_prefix("odoo.addons.") else {
@@ -277,14 +318,13 @@ impl<'l> Loader<'l> {
         let mut parent: Name = "odoo.addons".into();
         for part in rest.split('.') {
             let current: Name = format!("{parent}.{part}").into();
-            let is_new = !self.namespaces.contains_key(&current);
+            let is_new = self.redo.is_none() && !self.namespaces.contains_key(&current);
             if !self.run(&current) {
                 return;
             }
-            if is_new && let Some(names) = self.namespaces.get_mut(&parent) {
-                names
-                    .entry(part.into())
-                    .or_insert_with(|| Target::Module(current.clone()));
+            if is_new && self.namespaces.contains_key(&parent) {
+                self.attach(&parent, part, &current);
+                self.note_attachment(&parent, part);
             }
             parent = current;
         }
@@ -292,33 +332,50 @@ impl<'l> Loader<'l> {
 
     /// Runs one file once; `false` when it does not exist.
     fn run(&mut self, dotted: &Name) -> bool {
+        if self.redo.is_some() {
+            return self.meet(dotted);
+        }
         if self.namespaces.contains_key(dotted) {
             return true;
         }
-        let (path, stamp, is_package) = match self.source(dotted) {
-            None | Some(Source::Missing(_)) => return false,
+        match self.source(dotted) {
+            None | Some(Source::Missing(_)) => false,
             Some(Source::Folder(_)) => {
-                self.namespaces.insert(dotted.clone(), FxHashMap::default());
-                return true;
+                self.namespaces.insert(dotted.clone(), Arc::default());
+                // No run shows when its package got the folder.
+                if is_addon(dotted)
+                    && let Some(frame) = self.running.last_mut()
+                {
+                    frame.trace.is_fixed = true;
+                }
+                true
             }
-            Some(Source::Package(path, stamp)) => (path, stamp, true),
-            Some(Source::File(path, stamp)) => (path, stamp, false),
-        };
-        self.namespaces.insert(dotted.clone(), FxHashMap::default());
+            Some(Source::Package(path, stamp)) => {
+                self.run_new(dotted, (path, stamp, true));
+                true
+            }
+            Some(Source::File(path, stamp)) => {
+                self.run_new(dotted, (path, stamp, false));
+                true
+            }
+        }
+    }
+
+    /// Runs the code of a file.
+    pub(super) fn execute(&mut self, dotted: &Name, file: (Arc<Path>, Stamp, bool)) {
+        let (path, stamp, is_package) = file;
+        self.namespaces.insert(dotted.clone(), Arc::default());
         let facts = read_facts(self.cache, &path, stamp, &self.shared).unwrap_or_else(|error| {
             self.loaded.has_other_sources = true;
             unreadable(&error).into()
         });
         self.unclear
             .insert(dotted.clone(), Arc::clone(&facts.unclear));
-        let module = dotted
-            .strip_prefix("odoo.addons.")
-            .and_then(|rest| rest.split('.').next());
         let file = FileContext {
             dotted: dotted.clone(),
             path,
             stamp,
-            module: module.map(Name::from),
+            module: module_of(dotted),
             facts,
             is_package,
         };
@@ -326,7 +383,6 @@ impl<'l> Loader<'l> {
             self.report(&file, breakage);
         }
         self.run_steps(&file);
-        true
     }
 
     /// Runs the statements; handlers of `try` only when something in its body is not found.
@@ -353,11 +409,14 @@ impl<'l> Loader<'l> {
             mentioned.extend(mentioned_in_folder(package));
             self.loaded.has_other_sources = true;
         }
-        self.loaded.broken.push(BrokenFile {
+        let broken = BrokenFile {
             module: file.module.clone(),
             path: Arc::clone(&file.path),
             breakage,
-        });
+        };
+        if let Some(segment) = self.segment() {
+            segment.broken.push(broken);
+        }
     }
 
     /// Notes something that may hide any model.
@@ -415,9 +474,9 @@ impl<'l> Loader<'l> {
             }
             Statement::Class(facts) => {
                 let class = self.build_class(file, facts);
-                self.loaded
-                    .classes
-                    .insert(class.qualified_name.clone(), class.clone());
+                if let Some(frame) = self.running.last_mut() {
+                    frame.trace.classes.push(class.clone());
+                }
                 self.bind(
                     file,
                     facts.name.clone(),
@@ -496,10 +555,8 @@ impl<'l> Loader<'l> {
         if file.facts.breakage.is_some() {
             self.mark_unclear(file, &name);
         }
-        self.namespaces
-            .entry(file.dotted.clone())
-            .or_default()
-            .insert(name, target.unwrap_or(Target::Other));
+        let names = self.namespaces.entry(file.dotted.clone()).or_default();
+        Arc::make_mut(names).insert(name, target.unwrap_or(Target::Other));
     }
 
     /// What `from source import name` gives; `None` when there is no such name. A star binds
@@ -517,10 +574,8 @@ impl<'l> Loader<'l> {
         }
         if &**name == "*" {
             self.run(source);
-            let names = self.namespaces.get(source).cloned().unwrap_or_default();
             let is_certain = !conditions.contains(&Condition::Perhaps);
-            let public = names.into_iter().filter(|(name, _)| !name.starts_with('_'));
-            for (name, target) in public {
+            for (name, target) in self.read_public(source) {
                 if !conditions.is_empty() {
                     self.mark_unclear(file, &name);
                 }
@@ -544,11 +599,7 @@ impl<'l> Loader<'l> {
 
     /// What `from source import name` gives at this moment. A submodule is run if needed.
     fn addon_member(&mut self, source: &Name, name: &Name) -> Option<Target> {
-        let known = self
-            .namespaces
-            .get(source)
-            .and_then(|names| names.get(name))
-            .cloned();
+        let known = self.read(source, name).target;
         known.or_else(|| {
             let child = Name::from(format!("{source}.{name}"));
             self.import_addon(&child);
@@ -600,30 +651,38 @@ impl<'l> Loader<'l> {
             return;
         };
         if !is_addon(&module) && self.run(&module) {
-            self.namespaces
-                .entry(module)
-                .or_default()
-                .insert(name.clone(), Target::Class(class));
+            let order = Arc::make_mut(&mut self.loaded.history.order);
+            order.replaced.push(Replacement {
+                module: module.clone(),
+                name: name.clone(),
+                at: count(order.ended.len()),
+            });
+            let names = self.namespaces.entry(module).or_default();
+            Arc::make_mut(names).insert(name.clone(), Target::Class(class));
             self.implicit = None;
+            // Running it again alone would not take the change back.
+            if let Some(frame) = self.running.last_mut() {
+                frame.trace.is_fixed = true;
+            }
         }
     }
 
     /// Notes assignments to classes of addons and to the functions and classes of Odoo from which
     /// models are built. Its functions named `_check…` only raise errors, so they do not count.
     fn note_patch(&mut self, file: &FileContext, owner: &str, name: Option<&str>) {
-        let Some(module) = &file.module else { return };
+        if file.module.is_none() {
+            return;
+        }
         let changes_models = match self.lookup(&file.dotted, owner) {
             Some(Target::Module(path)) => {
                 let is_check = name.is_some_and(|name| name.starts_with("_check"));
                 &*path == "odoo.orm.model_classes" && !is_check
             }
             Some(Target::Class(class)) if class.module.is_some() => {
-                let extended = self
-                    .loaded
-                    .extended_classes
-                    .entry(module.clone())
-                    .or_default();
-                extended.insert(class.qualified_name.clone());
+                if let Some(frame) = self.running.last_mut() {
+                    let extended = &mut frame.trace.extended_classes;
+                    extended.push(class.qualified_name.clone());
+                }
                 false
             }
             Some(Target::Class(class)) => {
@@ -631,10 +690,8 @@ impl<'l> Loader<'l> {
             }
             _ => false,
         };
-        if changes_models {
-            self.loaded
-                .patches
-                .insert(module.clone(), Arc::clone(&file.path));
+        if changes_models && let Some(segment) = self.segment() {
+            segment.patches.push(Arc::clone(&file.path));
         }
     }
 }
@@ -643,7 +700,17 @@ fn is_odoo(dotted: &str) -> bool {
     dotted == "odoo" || dotted.starts_with("odoo.")
 }
 
-fn is_addon(dotted: &str) -> bool {
+/// How many runs there are; a project has far fewer files than `u32` counts.
+pub(super) fn count(runs: usize) -> u32 {
+    u32::try_from(runs).unwrap_or(u32::MAX)
+}
+
+pub(super) fn module_of(dotted: &str) -> Option<Name> {
+    let rest = dotted.strip_prefix("odoo.addons.")?;
+    rest.split('.').next().map(Name::from)
+}
+
+pub(super) fn is_addon(dotted: &str) -> bool {
     dotted == "odoo.addons" || dotted.starts_with("odoo.addons.")
 }
 

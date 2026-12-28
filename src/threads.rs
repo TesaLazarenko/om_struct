@@ -52,14 +52,21 @@ fn thread_count() -> usize {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
     fn results_keep_the_order_of_items() {
-        for count in [0, 1, 2, 1000] {
+        for count in [0, 1, 2, 64] {
             let items: Vec<usize> = (0..count).collect();
             let doubled: Vec<_> = items.iter().map(|item| item * 2).collect();
-            assert_eq!(map(&items, |item| item * 2), doubled);
+            // Work that takes a while, so that every thread gets a part of the items.
+            let double = |item: &usize| {
+                thread::sleep(Duration::from_millis(1));
+                item * 2
+            };
+            assert_eq!(map(&items, double), doubled);
         }
     }
 }

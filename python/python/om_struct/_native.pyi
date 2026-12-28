@@ -21,6 +21,7 @@ __all__ = [
     "Field",
     "FieldFacts",
     "Gap",
+    "Linearization",
     "Location",
     "Lookup",
     "MemberDefinition",

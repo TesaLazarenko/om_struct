@@ -3,7 +3,7 @@
 
 //! Fields, methods and attributes of models.
 
-use om_struct::{MemberContent, MemberRef, ModelRef};
+use om_struct::{Binding, MemberContent, MemberRef, ModelRef};
 
 use crate::sources::{Sources, answer, file_name, model};
 
@@ -343,6 +343,10 @@ class Order(models.Model):
     assert_eq!(signature("search"), expected);
     let search = order.method("search").found().unwrap().signature();
     assert_eq!(search.returns(), Some("'Order'"));
+    let binding = |name| order.method(name).found().unwrap().binding();
+    assert_eq!(binding("search"), Binding::Instance);
+    assert_eq!(binding("build"), Binding::Class);
+    assert_eq!(binding("total"), Binding::Property);
     assert_eq!(search.parameters()[1].annotation.as_deref(), Some("list"));
     assert_eq!(signature("total"), "(self)");
     assert_eq!(signature("build"), "(cls)");

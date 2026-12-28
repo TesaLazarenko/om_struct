@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import threading
 from importlib import metadata
 from pathlib import Path
@@ -25,6 +27,7 @@ from om_struct import (
     ParameterKind,
     Project,
     Status,
+    View,
 )
 
 from conftest import Sources
@@ -160,6 +163,7 @@ def test_model(order: Model) -> None:
     assert isinstance(order.member("confirm"), Method)
     other = order.member("_other")
     assert isinstance(other, Attribute)
+    assert other.name == "_other"
     assert other.model.name == "order"
     assert [item.content for item in other.definitions] == [None]
     assert order.member("nope") is None
@@ -296,33 +300,6 @@ def test_directory_without_modules(sources: Sources) -> None:
     assert "__manifest__.py" in str(problem)
 
 
-def test_constants_of_other_files(sources: Sources) -> None:
-    models = """
-from odoo import fields, models
-from .const import DRAFT, MODEL
-
-class Order(models.Model):
-    _name = "order"
-
-    partner_id = fields.Many2one(MODEL)
-    state = fields.Char(default=DRAFT, size=SIZE)
-"""
-    sources.module("order", ["base"], models)
-    sources.file("odoo/addons/order/const.py", "MODEL = 'res.partner'\nDRAFT = ['draft', _('A')]\n")
-    order = sources.project().snapshot().view("order").model("order")
-    assert order is not None
-    partner, state = order.field("partner_id"), order.field("state")
-    assert partner is not None
-    assert state is not None
-    assert partner.comodel == "res.partner"
-    default, size = state.argument("default"), state.argument("size")
-    assert isinstance(default, list)
-    assert default[0] == "draft"
-    assert isinstance(default[1], Computed)
-    assert default[1].text == "_('A')"
-    assert isinstance(size, Computed)
-
-
 def test_unknown(sources: Sources) -> None:
     models = """
 from odoo import models
@@ -368,6 +345,59 @@ def test_equality(project: Project) -> None:
     assert other.model("order") != first
 
 
+def one_of_each(view: View) -> list[object]:
+    """One object of every class of the package that is compared, read anew."""
+    model = view.model("order")
+    assert model is not None
+    field, method = model.field("name"), model.method("confirm")
+    attribute, kind = model.member("_other"), model.field("kind")
+    assert field is not None
+    assert method is not None
+    assert kind is not None
+    assert field.delegation is not None
+    definition = model.linearization[1]
+    content = method.definitions[1].content
+    assert isinstance(content, MethodFacts)
+    facts = kind.definitions[0].content
+    assert isinstance(facts, FieldFacts)
+    [decorator] = content.decorators
+    member = method.definitions[0]
+    return [
+        view.snapshot,
+        view,
+        view.modules[1],
+        definition,
+        member,
+        member.location,
+        member.extent,
+        facts,
+        content,
+        content.signature,
+        content.signature.parameters[1],
+        decorator,
+        decorator.arguments[0],
+        model,
+        field,
+        method,
+        attribute,
+        field.delegation,
+        model.linearization_after(definition),
+        kind.argument("extra"),
+    ]
+
+
+def test_objects_are_shown_and_compared(project: Project) -> None:
+    view = project.snapshot().view("extra")
+    for first, second in zip(one_of_each(view), one_of_each(view), strict=True):
+        assert first == second, first
+        assert repr(first) == repr(second)
+        assert " object at 0x" not in repr(first)
+        if type(first).__hash__ is not None:
+            assert hash(first) == hash(second), first
+    assert repr(view.lookup("nope")) == "<Lookup ABSENT>"
+    assert " object at 0x" not in repr(project)
+
+
 def test_lookup_is_not_a_flag(order: Model) -> None:
     with pytest.raises(TypeError, match="status"):
         bool(order.lookup("kind"))
@@ -384,6 +414,7 @@ class Order(models.Model):
     states = fields.Char(states={"draft": [("readonly", make())]})
     clash = fields.Char(states={make(): 1, make(): 2})
     lists = fields.Char(states={(1, [2]): 1})
+    mixed = fields.Char(default=["draft", make()])
     made = make()
 """
     sources.module("order", ["base"], models)
@@ -393,12 +424,74 @@ class Order(models.Model):
     states = values["states"]
     assert isinstance(states, dict)
     assert list(states) == ["draft"]
+    [(key, made_later)] = states["draft"]
+    assert key == "readonly"
+    assert isinstance(made_later, Computed)
+    assert made_later.text == "make()"
+    mixed = order.field("mixed")
+    assert mixed is not None
+    default = mixed.argument("default")
+    assert isinstance(default, list)
+    assert default[0] == "draft"
+    assert isinstance(default[1], Computed)
     assert isinstance(values["clash"], Computed)
     assert isinstance(values["lists"], Computed)
     assert order.field("made") is None
     made = order.member("made")
     assert isinstance(made, Attribute)
     assert made.definitions[0].is_computed
+
+
+def test_kinds(sources: Sources) -> None:
+    models = """
+from odoo import fields, models
+
+class Mixin(models.AbstractModel):
+    _name = "mixin"
+
+class Wizard(models.TransientModel):
+    _name = "wizard"
+
+    size = fields.Integer(**options())
+
+    @classmethod
+    def build(cls):
+        pass
+
+    @property
+    def total(self):
+        pass
+"""
+    sources.module("order", ["base"], models)
+    view = sources.project().snapshot().view("order")
+    mixin, wizard = view.model("mixin"), view.model("wizard")
+    assert mixin is not None
+    assert wizard is not None
+    assert mixin.kind is ModelKind.ABSTRACT
+    assert wizard.kind is ModelKind.TRANSIENT
+    build, total = wizard.method("build"), wizard.method("total")
+    assert build is not None
+    assert total is not None
+    assert build.binding is Binding.CLASS
+    assert total.binding is Binding.PROPERTY
+    size = wizard.field("size")
+    assert size is not None
+    assert size.has_unpack
+    [definition] = size.definitions
+    assert isinstance(definition.content, FieldFacts)
+    assert definition.content.has_unpack
+    location = definition.location
+    text = Path(location.path).read_text(encoding="utf-8")
+    assert text[slice(*location.span)] == "size"
+    assert location.column == 4
+    assert str(location) == f"{location.path}:{location.line}"
+    assert repr(location) == f"<Location {location}>"
+
+
+def test_stubs_match_the_module(tmp_path: Path) -> None:
+    command = [sys.executable, "-m", "mypy.stubtest", "om_struct"]
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stdout
 
 
 def test_version() -> None:
@@ -422,6 +515,20 @@ def test_errors(sources: Sources, tmp_path: Path) -> None:
         sources.project()
 
 
+def test_errors_of_a_project_that_was_read(project: Project, sources: Sources) -> None:
+    order = project.snapshot().view("order").model("order")
+    assert order is not None
+    definition = order.linearization[0]
+    # The file stays the same, but the system does not let read it.
+    path = Path(definition.location.path)
+    path.chmod(0)
+    with pytest.raises(om_struct.UnreadableFileError, match="models.py: "):
+        definition.extent.text()
+    (sources.root / "odoo/release.py").unlink()
+    with pytest.raises(om_struct.NotOdooError):
+        project.refresh()
+
+
 def test_refresh_and_fingerprints(project: Project, sources: Sources) -> None:
     files = project.fingerprint("extra")
     structure = project.snapshot().view("extra").fingerprint()
@@ -440,9 +547,13 @@ def test_objects_outlive_their_origin(sources: Sources) -> None:
     sources.module("order", ["base"], ORDER)
     model = sources.project().snapshot().view("order").model("order")
     assert model is not None
-    parameter = model.methods[0].signature.parameters[1]
+    method, field = model.method("confirm"), model.field("kind")
+    assert method is not None
+    assert field is not None
     del model
-    assert parameter.name == "force"
+    # The project, the snapshot and the view are gone; these still read from them.
+    assert method.definitions[0].owner.class_name == "Order"
+    assert field.argument("help") == "Kind"
 
 
 def test_threads(project: Project) -> None:
@@ -452,7 +563,7 @@ def test_threads(project: Project) -> None:
         project.refresh()
         counts.append(len(project.snapshot().view("extra").models))
 
-    threads = [threading.Thread(target=read) for _ in range(8)]
+    threads = [threading.Thread(target=read, daemon=True) for _ in range(8)]
     for thread in threads:
         thread.start()
     for thread in threads:

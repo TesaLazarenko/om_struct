@@ -35,12 +35,13 @@ class User(models.Model):
     _name = 'user'
     _inherits = {'res.partner': 'partner_id'}
 
-    partner_id = fields.Many2one('res.partner')
+    partner_id = fields.Many2one('res.partner', required=True, ondelete='cascade')
 
 class Employee(models.Model):
     _name = 'employee'
     _inherits = {'user': 'user_id'}
 
+    user_id = fields.Many2one('user', required=True, ondelete='cascade')
     name = fields.Char()
 ",
         )

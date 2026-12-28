@@ -16,15 +16,31 @@ classifiers = [
 ]
 
 [dependency-groups]
-dev = ["mypy", "pytest"]
+# The tests compare messages of mypy, which a new minor version may word differently.
+dev = ["mypy==2.5.*", "pytest>=9.2,<10", "pytest-xdist>=3.8,<4"]
 
 [tool.maturin]
 module-name = "om_struct._native"
 python-source = "python"
 exclude = ["rust-toolchain.toml"]
+# Tests rebuild the package after every change of Rust: see the profile in the root `Cargo.toml`.
+editable-profile = "quick"
+
+[tool.uv]
+# Without them `uv run` keeps the package that was built before the change.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "src/**/*.rs" },
+    { file = "../Cargo.toml" },
+    { file = "../Cargo.lock" },
+    { file = "../src/**/*.rs" },
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Every test has files of its own; `-n 0` runs them one by one.
+addopts = "-n auto"
 
 [tool.mypy]
 strict = true

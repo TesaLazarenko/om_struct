@@ -12,6 +12,7 @@ mod files;
 mod fingerprints;
 mod members;
 mod modules;
+mod reload;
 mod running_code;
 mod sources;
 mod unknown;

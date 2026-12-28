@@ -88,7 +88,7 @@ jobs:
         run: |
           for version in 3.10 3.14; do
             uv run --no-project --isolated --python "$version" \
-              --with dist/*.whl --with mypy --with pytest pytest
+              --with dist/*.whl --with 'mypy==2.5.*' --with 'pytest==9.*' --with 'pytest-xdist==3.*' pytest
           done
       - name: Pack the sources
         if: matrix.name == 'linux-x86_64'

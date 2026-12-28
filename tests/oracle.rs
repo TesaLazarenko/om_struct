@@ -18,10 +18,42 @@ use om_struct::{
 
 const ALL: &str = "*";
 
+/// What every comparison looks at, at least: nine tenths of what it compared when this was written.
+/// So a change of the library that makes it skip a large part cannot pass.
+const AT_LEAST: [(&str, [usize; 5]); 7] = [
+    //             17.0     18.0     19.0     20.0      OCA
+    ("arguments", [260_000, 287_000, 305_000, 332_000, 679_000]),
+    ("classes", [12_600, 14_000, 14_500, 15_700, 36_500]),
+    ("models", [436_000, 500_000, 528_000, 544_000, 1_269_000]),
+    ("members", [33_000, 38_000, 38_000, 42_000, 78_000]),
+    ("targets", [9_300, 11_600, 12_700, 13_800, 0]),
+    ("locations", [42_000, 48_000, 48_000, 53_000, 0]),
+    ("extents", [73_000, 83_000, 89_000, 98_000, 190_000]),
+];
+const DUMPS: [&str; 5] = ["17.0", "18.0", "19.0", "20.0", "oca-19.0"];
+
+/// Parameters that only running the code gives are not compared: at most this many per dump.
+const COMPUTED_AT_MOST: [usize; 5] = [275, 305, 285, 1500, 710];
+
+/// Computed names of parents leave some models of OCA with gaps; in Odoo itself none has any.
+const MODELS_WITH_GAPS_IN_OCA: usize = 6500;
+
 /// The data written by `dump.py` and the snapshot of the same sources.
 struct Case {
     dump: PathBuf,
     snapshot: Snapshot,
+}
+
+impl Case {
+    fn is_oca(&self) -> bool {
+        self.dump.ends_with("oca-19.0")
+    }
+
+    /// Which number of `AT_LEAST` and `COMPUTED_AT_MOST` belongs to this dump.
+    fn column(&self) -> usize {
+        let dump = self.dump.file_name().and_then(|name| name.to_str());
+        DUMPS.iter().position(|&name| Some(name) == dump).unwrap()
+    }
 }
 
 /// Collects differences so that one run shows all of them.
@@ -44,6 +76,17 @@ impl Differences {
     fn shown() -> usize {
         let wanted = std::env::var("OM_STRUCT_SHOW").ok();
         wanted.and_then(|text| text.parse().ok()).unwrap_or(15)
+    }
+
+    /// Fails unless as much was compared as `AT_LEAST` says for this dump.
+    fn finish_all(self, what: &str, case: &Case) {
+        let (_, at_least) = AT_LEAST.iter().find(|(name, _)| *name == what).unwrap();
+        let (checked, at_least) = (self.checked, at_least[case.column()]);
+        self.finish(what);
+        assert!(
+            checked >= at_least,
+            "{what}: {checked} compared, not {at_least}"
+        );
     }
 
     fn finish(self, what: &str) {
@@ -139,7 +182,10 @@ fn modules_match(case: &Case) {
     let ours: Vec<_> = loaded.map(|module| module.name().to_owned()).collect();
     let mut differences = Differences::default();
     differences.check(|| "order of modules".into(), &ours, &odoo);
+    let failed = case.lines("failed.txt");
+    assert!(failed.is_empty(), "Odoo could not import: {failed:?}");
     println!("{} modules", ours.len());
+    assert!(ours.len() > 500, "only {} modules", ours.len());
     differences.finish("modules");
 }
 
@@ -254,10 +300,11 @@ fn classes_match(case: &Case) {
         differences.check(|| format!("classes of {module}"), &ours, &names);
     }
     let modules: Vec<_> = case.snapshot.modules().collect();
-    let ours = modules
+    let ours: Vec<_> = modules
         .iter()
         .filter(|module| module.unavailability().is_none())
-        .flat_map(ModuleRef::definitions);
+        .flat_map(ModuleRef::definitions)
+        .collect();
     let gaps = case.snapshot.view_all().gaps();
     let changed_by_code: BTreeSet<&str> = gaps
         .iter()
@@ -267,7 +314,9 @@ fn classes_match(case: &Case) {
         })
         .collect();
     let mut wrapped = 0;
-    for (ours, class) in ours.zip(without_repeated_loops(&classes)) {
+    let theirs: Vec<_> = without_repeated_loops(&classes).collect();
+    differences.check(|| "number of classes".into(), &ours.len(), &theirs.len());
+    for (ours, class) in ours.into_iter().zip(theirs) {
         differences.check(
             || "name of a class".into(),
             &ours.qualified_name(),
@@ -314,13 +363,13 @@ fn classes_match(case: &Case) {
         }
         if fields != class.fields && changed_by_code.contains(&*class.name) {
             println!("fields of {} are added at run time", class.name);
-            continue;
+        } else {
+            differences.check(
+                || format!("fields of {}", class.name),
+                &fields,
+                &class.fields,
+            );
         }
-        differences.check(
-            || format!("fields of {}", class.name),
-            &fields,
-            &class.fields,
-        );
         differences.check(
             || format!("methods of {}", class.name),
             &methods,
@@ -328,7 +377,7 @@ fn classes_match(case: &Case) {
         );
     }
     println!("{wrapped} methods are hidden by a decorator, only their names are compared");
-    differences.finish("classes");
+    differences.finish_all("classes", case);
 }
 
 struct OdooModel {
@@ -403,9 +452,16 @@ fn models_match(case: &Case) {
             }
         }
     });
+    let incomplete = incomplete.into_inner();
     println!("{} models are unknown", unknown.into_inner());
-    println!("{} models have gaps", incomplete.into_inner());
-    differences.finish("models");
+    println!("{incomplete} models have gaps");
+    let allowed = if case.is_oca() {
+        MODELS_WITH_GAPS_IN_OCA
+    } else {
+        0
+    };
+    differences.finish_all("models", case);
+    assert!(incomplete <= allowed, "{incomplete} models have gaps");
 }
 
 fn model_matches(view: &str, ours: &ModelRef<'_>, odoo: &OdooModel, differences: &mut Differences) {
@@ -455,7 +511,7 @@ fn nothing_known_is_absent(case: &Case) {
             differences.check(|| format!("{}.{name}", class.model), &is_absent, &false);
         }
     });
-    differences.finish("members");
+    differences.finish_all("members", case);
     let mut differences = Differences::default();
     let partner = view.model("res.partner").found().unwrap();
     for name in base {
@@ -496,7 +552,7 @@ fn arguments_match(case: &Case) {
             panic!("unexpected line {line:?}");
         };
         // `spec_driven_model` of OCA changes where the fields of these models lead to.
-        if not_set_up.contains(model_name) || model_name.starts_with("nfe.40.") {
+        if not_set_up.contains(model_name) || case.is_oca() && model_name.starts_with("nfe.40.") {
             return;
         }
         let Lookup::Found(model) = view.model(model_name) else {
@@ -512,7 +568,7 @@ fn arguments_match(case: &Case) {
             return;
         };
         // Its choices have one key twice, and Odoo 19 keeps both only in one of the two models.
-        if name == "google_maps_lang_localization" {
+        if case.is_oca() && name == "google_maps_lang_localization" {
             return;
         }
         // Another file appends a choice to a list of `base`: a known limit, see `docs/architecture.en.md`.
@@ -544,8 +600,11 @@ fn arguments_match(case: &Case) {
             );
         }
     });
-    println!("{} parameters are computed", computed.into_inner());
-    differences.finish("arguments");
+    let computed = computed.into_inner();
+    println!("{computed} parameters are computed");
+    differences.finish_all("arguments", case);
+    let allowed = COMPUTED_AT_MOST[case.column()];
+    assert!(computed <= allowed, "{computed} parameters are computed");
 }
 
 /// Methods that fields of Odoo itself name although nobody defines them.
@@ -577,7 +636,7 @@ fn targets_exist(case: &Case) {
             }
         }
     }
-    differences.finish("targets");
+    differences.finish_all("targets", case);
 }
 
 /// Every location points at the name that it stands for.
@@ -599,7 +658,9 @@ fn locations_match(case: &Case) {
             } else {
                 member.name()
             };
-            let is_right = expected.ends_with(written.trim_matches(['\'', '"']))
+            let name = written.trim_matches(['\'', '"']);
+            let is_right = !name.is_empty()
+                && expected.ends_with(name)
                 && line[location.column() as usize..].starts_with(written);
             differences.check(|| format!("{location} {}", member.name()), &is_right, &true);
         }
@@ -607,7 +668,7 @@ fn locations_match(case: &Case) {
         let is_found = found.is_some_and(|found| found.qualified_name() == class.qualified_name());
         differences.check(|| class.qualified_name().into(), &is_found, &true);
     }
-    differences.finish("locations");
+    differences.finish_all("locations", case);
 }
 
 /// Every definition takes the lines that `ast` of Python gives, and its text is these lines.
@@ -639,7 +700,7 @@ fn extents_match(case: &Case) {
             differences.check(|| format!("text of {extent}"), &found, &expected);
         }
     });
-    differences.finish("extents");
+    differences.finish_all("extents", case);
 }
 
 /// Only computed names of models are not understood in Odoo itself.
@@ -751,6 +812,22 @@ fn oca_modules() {
     modules_match(&oca());
 }
 
+/// The modules of OCA in whose views a member that nobody has may still exist.
+const UNKNOWN_VIEWS: [&str; 12] = [
+    "cross_connect_client",
+    "fs_attachment_environment",
+    "fs_attachment_s3_environment",
+    "fs_storage_environment",
+    "l10n_br_account_nfe",
+    "l10n_br_nfe",
+    "l10n_br_nfse_nacional",
+    "mail_environment",
+    "server_environment",
+    "server_environment_ir_config_parameter",
+    "spec_driven_model",
+    "webservice_server_env",
+];
+
 /// Lists why answers are unknown and checks that whole views are rarely affected.
 #[test]
 #[ignore = "needs the sources of Odoo and OCA"]
@@ -775,7 +852,8 @@ fn oca_gaps() {
         println!("{:4} views, for example {example}: {reason}", modules.len());
     }
     println!("views without certain answers: {unknown_views:?}");
-    assert!(unknown_views.len() <= 12);
+    unknown_views.retain(|module| !UNKNOWN_VIEWS.contains(&module.as_str()));
+    assert!(unknown_views.is_empty(), "more views: {unknown_views:?}");
 }
 
 #[test]

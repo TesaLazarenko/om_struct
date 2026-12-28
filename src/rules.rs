@@ -28,6 +28,7 @@ pub enum Version {
 const LOG_FIELDS: [&str; 4] = ["create_uid", "create_date", "write_uid", "write_date"];
 
 /// A field that Odoo adds to a class by itself.
+#[derive(Debug)]
 pub(crate) struct ImplicitField {
     pub(crate) name: Name,
     /// The class in `odoo.fields`.
@@ -412,20 +413,17 @@ mod tests {
             assert!(!version.accepts_module_version("one.two"));
             assert!(!version.accepts_module_version("1."));
             assert!(!version.accepts_module_version("1"));
+            // The series alone is a short version until 18; from 19 it may have one number after it.
+            let series = version.to_string();
+            assert_eq!(
+                version.accepts_module_version(&series),
+                !version.has_new_orm()
+            );
+            let one_more = format!("{series}.1");
+            assert_eq!(
+                version.accepts_module_version(&one_more),
+                version.has_new_orm()
+            );
         }
-    }
-
-    #[test]
-    fn a_list_in_inherit_without_a_name_means_different_things() {
-        let inherit = Value::List(vec![Value::Str("mail.thread".into())]);
-        let class = WrittenModel {
-            class_name: "SaleOrder",
-            name: None,
-            inherit: Some(&inherit),
-        };
-        let old = Version::V18.model_name(&class);
-        let new = Version::V19.model_name(&class);
-        assert_eq!(old, ModelName::Literal("mail.thread".into()));
-        assert_eq!(new, ModelName::Literal("sale.order".into()));
     }
 }

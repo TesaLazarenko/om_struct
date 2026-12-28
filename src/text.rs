@@ -142,18 +142,7 @@ mod tests {
     }
 
     #[test]
-    fn lines_count_from_one_and_columns_from_zero() {
-        assert_eq!(line_and_column("x\ny", "x"), (1, 0));
-        assert_eq!(line_and_column("x\n  y", "y"), (2, 2));
-    }
-
-    #[test]
     fn every_line_ending_of_python_is_one_line() {
         assert_eq!(line_and_column("a\r\nb\rc\nd", "d"), (4, 0));
-    }
-
-    #[test]
-    fn column_is_counted_in_bytes() {
-        assert_eq!(line_and_column("'є'; y", "y"), (1, 6));
     }
 }

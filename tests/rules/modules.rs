@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use om_struct::{AutoInstall, Error, Problem, Project, Unavailability, Version};
 
-use crate::sources::Sources;
+use crate::sources::{Sources, answer};
 
 fn order(sources: &Sources) -> Vec<String> {
     let snapshot = sources.snapshot();
@@ -184,10 +184,17 @@ fn directories_that_cannot_be_opened() {
 
 #[test]
 fn sources_read_by_the_rules_of_a_named_version() {
-    let sources = Sources::new("saas~18.3").module("sale", &["base"], "");
+    let release = "version_info = ('saas~18', 3, 0, 'final', 0, '')\n";
+    let sources = Sources::new("18.0")
+        .file("odoo/odoo/release.py", release)
+        .module("sale", &["base"], "");
+    let unsupported = Project::open(sources.odoo(), [sources.path("addons")]).unwrap_err();
+    assert!(matches!(unsupported, Error::UnsupportedVersion { .. }));
     let named = Version::from_series("18.0").unwrap();
     let mut project = Project::open_as(sources.odoo(), [sources.path("addons")], named).unwrap();
     assert_eq!(project.version(), named);
+    let view = project.snapshot().view("sale").unwrap();
+    assert_eq!(answer(view.model("res.partner")), "found");
     let _with_crm = sources.module("crm", &["base"], "");
     project.refresh().unwrap();
     assert_eq!(project.version(), named);
@@ -245,15 +252,6 @@ fn the_module_of_a_removed_file() {
     for path in [absolute, relative, sources.path("link/removed.py")] {
         let module = snapshot.module_of(&path).map(|module| module.name());
         assert_eq!(module, Some("sale"), "{}", path.display());
-    }
-}
-
-#[test]
-fn a_version_that_is_only_the_series() {
-    for (version, is_loaded) in [("18.0", true), ("19.0", false)] {
-        let sources =
-            Sources::new(version).manifest("order", &format!("{{'version': '{version}'}}"));
-        assert_eq!(reason(&sources, "order").is_none(), is_loaded);
     }
 }
 

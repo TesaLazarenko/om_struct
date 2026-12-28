@@ -218,7 +218,8 @@ All errors inherit `OmStructError`.
 - If it did, compare `view.fingerprint()`: it changes only when the structure does, not with comments or bodies of
   methods.
 - Both change with the version of the package, because its answers may.
-- In a long process call `project.refresh()` and take a new snapshot; unchanged files are not parsed again.
+- In a long process call `project.refresh()` and take a new snapshot; unchanged files are not parsed again, and after a
+  change of contents only the files that it reaches run again.
 - Neither fingerprint notices a file that changed without a new size or time, and `project.fingerprint` does not look at
   modules that are imported but missing in `depends`.
 - A process that forks should do so before it starts threads that use a project.

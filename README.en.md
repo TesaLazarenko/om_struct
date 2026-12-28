@@ -169,15 +169,24 @@ supported.
 
 ## Development
 
+After every change, about a second of tests:
+
 ```bash
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-Tests of the Python package (they need [uv](https://docs.astral.sh/uv/)):
+After a change of the Python package or of what it returns (needs [uv](https://docs.astral.sh/uv/)):
 
 ```bash
 cd python && uv run pytest
 ```
+
+The package is rebuilt by itself after a change of the Rust code. The tests run in parallel; `-n 0` runs them one by one,
+for debugging for example. The comparison with the `structure` command of Odoo is skipped until
+`OM_STRUCT_ODOO_SOURCES` names a directory with clones of Odoo.
+
+After a change of the rules by which the library reads code, and before a release, run the
+[comparison with the real Odoo](tests/oracle/README.en.md).
 
 ### A new release
 

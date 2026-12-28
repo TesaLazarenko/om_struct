@@ -107,12 +107,15 @@ class Order(models.Model):
 
 #[test]
 fn structure_notices_dependencies() {
-    let before = sources().view("order").fingerprint();
-    let after = sources()
-        .module("order", &["lone"], ORDER)
-        .view("order")
-        .fingerprint();
-    assert_ne!(before, after);
+    // Both times the view has the same modules in the same order; only an edge differs.
+    let fingerprint = |depends: &str| {
+        sources()
+            .module("order", &[depends], ORDER)
+            .module("top", &["lone", "order"], "")
+            .view("top")
+            .fingerprint()
+    };
+    assert_ne!(fingerprint("base"), fingerprint("lone"));
 }
 
 #[test]

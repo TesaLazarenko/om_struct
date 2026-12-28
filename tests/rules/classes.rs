@@ -68,18 +68,17 @@ fn several_parents_stand_in_the_written_order() {
 class Thread(models.AbstractModel):
     _name = 'mail.thread'
 
-class Activity(models.AbstractModel):
-    _name = 'mail.activity'
-    _inherit = ['mail.thread']
+class Tag(models.AbstractModel):
+    _name = 'tag'
 
 class Order(models.Model):
     _name = 'order'
-    _inherit = ['mail.activity', 'mail.thread']
+    _inherit = ['tag', 'mail.thread']
 ",
         )
         .view("mail");
     let order = model(&view, "order");
-    let expected = ["mail.Order", "mail.Activity", "mail.Thread", "base.Base"];
+    let expected = ["mail.Order", "mail.Tag", "mail.Thread", "base.Base"];
     assert_eq!(classes(order), expected);
     let declared: Vec<_> = order.declared_by().map(|module| module.name()).collect();
     assert_eq!(declared, ["mail"]);
@@ -249,19 +248,6 @@ fn imports_and_not_file_names_give_the_order() {
 }
 
 #[test]
-fn a_folder_without_init_is_a_package() {
-    let view = Sources::new("18.0")
-        .manifest("order", "{'depends': ['base']}")
-        .file("addons/order/__init__.py", "from .models import order\n")
-        .file(
-            "addons/order/models/order.py",
-            "from odoo import models\n\nclass Order(models.Model):\n    _name = 'order'\n",
-        )
-        .view("order");
-    assert_eq!(answer(view.model("order")), "found");
-}
-
-#[test]
 fn statements_around_classes() {
     let view = Sources::new("18.0")
         .module(
@@ -345,7 +331,7 @@ fn a_base_without_registration_gives_its_parents() {
                 "
 class Shared(models.Model):
     _register = False
-    _inherit = 'res.partner'
+    _inherit = ['res.partner']
 
 class Real(Shared):
     _name = 'real'
@@ -355,6 +341,8 @@ class Mixin:
 
 class Delegating(Mixin, models.Model):
     _name = 'delegating'
+
+    user_id = fields.Many2one('res.users', required=True, ondelete='cascade')
 ",
             )
             .view("order");
@@ -451,4 +439,32 @@ class Order(models.Model):
         .definition_of("odoo.addons.order.models.Order");
     let found = model(&view, "order").linearization_after(&class.unwrap());
     assert!(found.unwrap().has_conflict);
+}
+
+#[test]
+fn a_mixin_that_is_listed_before_the_model_itself_comes_first() {
+    let view = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "
+class Thread(models.AbstractModel):
+    _name = 'mail.thread'
+
+class Order(models.Model):
+    _name = 'order'
+
+class Extension(models.Model):
+    _name = 'order'
+    _inherit = ['mail.thread', 'order']
+",
+        )
+        .view("order");
+    let expected = [
+        "order.Extension",
+        "order.Thread",
+        "order.Order",
+        "base.Base",
+    ];
+    assert_eq!(classes(model(&view, "order")), expected);
 }

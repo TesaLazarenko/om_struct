@@ -3,12 +3,13 @@
 
 //! What a project keeps from one snapshot to the next.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::SnapshotData;
 use super::loader::{Loaded, Loader};
 use super::prefetch::with_prefetch;
 use super::read_facts::read_facts;
+use super::redo::load_again;
 use super::source::{Source, Sources, changed};
 use crate::file_cache::FileCache;
 use crate::project::Layout;
@@ -21,11 +22,11 @@ pub(crate) struct Memory {
     last: Mutex<Option<Last>>,
 }
 
-/// The result of the last loading. It is not kept alive: without snapshots nobody needs it.
+/// The result of the last loading, from which the next one starts.
 #[derive(Debug)]
 struct Last {
     layout: Arc<Layout>,
-    loaded: Weak<Loaded>,
+    loaded: Arc<Loaded>,
 }
 
 impl Memory {
@@ -36,7 +37,7 @@ impl Memory {
         };
         *self.last() = Some(Last {
             layout: Arc::clone(layout),
-            loaded: Arc::downgrade(&loaded),
+            loaded: Arc::clone(&loaded),
         });
         SnapshotData {
             layout: Arc::clone(layout),
@@ -44,12 +45,11 @@ impl Memory {
         }
     }
 
-    /// The last result, if it came from the same modules.
+    /// The last result, if it came from the same modules; another one is let go.
     fn last_of(&self, layout: &Arc<Layout>) -> Option<Arc<Loaded>> {
-        let last = self.last();
-        let last = last.as_ref()?;
-        let is_same = Arc::ptr_eq(&last.layout, layout);
-        is_same.then(|| last.loaded.upgrade())?
+        let mut last = self.last();
+        drop(last.take_if(|last| !Arc::ptr_eq(&last.layout, layout)));
+        last.as_ref().map(|last| Arc::clone(&last.loaded))
     }
 
     fn load(&self, layout: &Layout) -> Arc<Loaded> {
@@ -73,6 +73,11 @@ impl Memory {
                 let _ = read_facts(&self.files, path, *stamp, &Shared::default());
             }
         });
+        if !last.has_other_sources
+            && let Some(loaded) = load_again(layout, &self.files, last, &changed)
+        {
+            return Arc::new(loaded);
+        }
         let mut known = last.sources.clone();
         known.extend(changed);
         Arc::new(Loader::new(layout, &self.files, known).load_all())

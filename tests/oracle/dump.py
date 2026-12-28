@@ -4,19 +4,23 @@
 
 usage: dump.py ODOO OUTPUT [--addons DIR]... [--stub-missing] [--preload PACKAGE]... [--jobs N]
 
-The files in OUTPUT are described in README.en.md next to this script.
+The files in OUTPUT are described in README.en.md next to this script. They are kept while
+everything that they are made from stays the same.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import importlib
 import importlib.abc
 import importlib.machinery
+import importlib.metadata
 import inspect
 import logging
 import multiprocessing
+import os
 import sys
 import types
 import unittest.mock
@@ -30,6 +34,15 @@ sys.dont_write_bytecode = True
 sys.setrecursionlimit(20000)
 
 ALL = "*"
+STUB = Path(__file__).resolve().parents[2] / "target/oracle/stub"
+# python-ldap needs system headers; no model depends on what is inside it.
+LDAP = """import sys, types
+for name in ("filter", "sasl"):
+    module = types.ModuleType("ldap." + name)
+    module.filter_format = None
+    sys.modules["ldap." + name] = module
+    globals()[name] = module
+"""
 KINDS = {
     inspect.Parameter.POSITIONAL_ONLY: "/",
     inspect.Parameter.VAR_POSITIONAL: "*",
@@ -93,8 +106,7 @@ class Odoo:
 
     def __init__(self, source: Path, addons: list[Path], stub_missing: bool) -> None:
         self.source = source
-        stub = Path(__file__).resolve().parents[2] / "target/oracle/stub"
-        sys.path = [str(source), *(path for path in sys.path[1:]), str(stub)]
+        sys.path = [str(source), *(path for path in sys.path[1:]), str(STUB)]
         sys.argv = ["odoo-bin"]
         import odoo
         from odoo.tools import config
@@ -118,7 +130,7 @@ class Odoo:
             name for name in self.modules if any((root / name).is_dir() for root in addons)
         }
         self.failed = self.import_modules(stub_missing)
-        self.check_origin([source, *addons, stub])
+        self.check_origin([source, *addons, STUB])
 
     def load_order(self, directories: list[Path]) -> dict[str, list[str]]:
         """All installable modules with their dependencies, sorted as Odoo's own graph does."""
@@ -456,6 +468,31 @@ def plain(value: Any) -> str:
     return "?"
 
 
+def write_stub() -> None:
+    STUB.mkdir(parents=True, exist_ok=True)
+    # Several dumps run at once: none of them may see a half of the file.
+    written = STUB / f"ldap.{os.getpid()}"
+    written.write_text(LDAP)
+    written.replace(STUB / "ldap.py")
+
+
+def fingerprint(roots: list[Path]) -> str:
+    """Changes with everything that a dump is made from."""
+    packages = sorted(
+        f"{package.metadata['Name']}=={package.version}"
+        for package in importlib.metadata.distributions()
+    )
+    made_by = (sys.version, sys.argv[1:], os.environ.get("PYTHONHASHSEED"), packages)
+    digest = hashlib.sha256(repr(made_by).encode())
+    digest.update(Path(__file__).read_bytes())
+    for root in roots:
+        for path in sorted(root.rglob("*.py")):
+            content = path.read_bytes()
+            digest.update(f"{path}\0{len(content)}\0".encode())
+            digest.update(content)
+    return digest.hexdigest()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("odoo", type=Path)
@@ -465,13 +502,20 @@ def main() -> None:
     parser.add_argument("--preload", action="append", default=[])
     parser.add_argument("--jobs", type=int, default=6)
     arguments = parser.parse_args()
-    for package in arguments.preload:  # they look for optional packages, which must stay missing
-        importlib.import_module(package)
     output = arguments.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    global ODOO
+    source = arguments.odoo.resolve()
     addons = [path.resolve() for path in arguments.addons]
-    ODOO = Odoo(arguments.odoo.resolve(), addons, arguments.stub_missing)
+    write_stub()
+    key, current = output / "key", fingerprint([source, *addons])
+    if key.is_file() and key.read_text() == current:
+        print("nothing has changed: the files are kept")
+        return
+    key.unlink(missing_ok=True)
+    for package in arguments.preload:  # they look for optional packages, which must stay missing
+        importlib.import_module(package)
+    global ODOO
+    ODOO = Odoo(source, addons, arguments.stub_missing)
     (output / "modules.txt").write_text("".join(f"{name}\n" for name in ODOO.modules))
     failed = sorted(f"{name}\t{error}" for name, error in ODOO.failed.items())
     (output / "failed.txt").write_text("".join(f"{line}\n" for line in failed))
@@ -483,6 +527,8 @@ def main() -> None:
     write_fields(ODOO, output)
     if errors and not addons:
         raise SystemExit(f"{len(errors)} errors, see {output / 'errors.txt'}")
+    # Written last: a dump that stopped halfway is made again.
+    key.write_text(current)
     print(f"{len(ODOO.modules)} modules, {len(failed)} failed")
 
 

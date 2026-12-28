@@ -96,13 +96,20 @@ class Checker:
     def mistakes(self, program: str, *arguments: str) -> list[str]:
         result = self.start(program, self.root, *arguments)
         assert not result.stderr, result.stderr
+        assert result.returncode in {0, 1}, result.stdout
         assert "INTERNAL ERROR" not in result.stdout, result.stdout
         errors = [line for line in result.stdout.splitlines() if ": error: " in line]
         return [line.split("models.py:", 1)[1] for line in errors]
 
     def start(self, program: str, odoo: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+        # Settings of the developer must not change what mypy and the plugin do.
+        own = {
+            name: value
+            for name, value in os.environ.items()
+            if not name.startswith(("MYPY", "OM_STRUCT_"))
+        }
         environment = {
-            **os.environ,
+            **own,
             "OM_STRUCT_ODOO": str(odoo),
             "OM_STRUCT_TRACE": str(self.trace),
         }
@@ -126,10 +133,6 @@ def checker(sources: Sources) -> Checker:
     sources.module("sale", ["base"], SALE)
     sources.module("extra", ["sale"], EXTRA)
     return Checker(sources)
-
-
-def test_mistakes(checker: Checker) -> None:
-    assert checker.run() == FOUND
 
 
 def test_workers(checker: Checker) -> None:
@@ -165,7 +168,9 @@ def test_daemon(checker: Checker, sources: Sources) -> None:
 def test_package_without_manifest(checker: Checker, sources: Sources) -> None:
     sources.file("odoo/addons/library/__init__.py", "SIZE = 1\n")
     sources.file("odoo/addons/extra/models.py", f"from odoo.addons.library import SIZE\n{EXTRA}")
-    assert len(checker.run()) == len(FOUND)
+    # The import takes one more line of the checked file.
+    moved = [f"{int(line.split(':')[0]) + 1}:{line.split(':', 1)[1]}" for line in FOUND]
+    assert checker.run() == moved
 
 
 def test_relation_from_a_missing_module(checker: Checker, sources: Sources) -> None:
@@ -180,9 +185,11 @@ class Order(models.Model):
 
     def check(self) -> None:
         self.mapped("carrier_id.name")
+        self.mapped("total.nope")
 """
     sources.module("extra", ["sale", "module_that_is_missing"], models)
-    assert checker.run() == []
+    # The second line shows that the plugin looks at the first one and keeps silent.
+    assert checker.run() == ["12: error: total of sale.order does not lead to a model  [misc]"]
 
 
 def test_mixin(checker: Checker, sources: Sources) -> None:
@@ -242,6 +249,8 @@ from odoo.addons.sale.models import Order as Sale
 
 def weigh(orders: Sale) -> None:
     orders.mapped("weight")
+    orders.mapped("nope_here")
 """,
     )
-    assert checker.run() == FOUND
+    # `weight` comes from the checked module, which the module of the class does not see.
+    assert checker.run() == [*FOUND, "28: error: sale.order has no field nope_here  [misc]"]

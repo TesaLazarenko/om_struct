@@ -44,8 +44,13 @@ class Partner(getattr(models, 'CachedModel', models.Model)):
     _inherit = 'res.partner'
     size = fields.Integer()
 
-class Users(Wrong):
-    _inherit = 'res.users'
+if odoo_version >= 19:
+    Either = models.TransientModel
+else:
+    Either = models.Model
+
+class Wizard(Either):
+    _name = 'wizard'
 ",
     );
     let order = model(&view, "order");
@@ -55,23 +60,8 @@ class Users(Wrong):
     let partner = model(&view, "res.partner");
     assert_eq!(answer(partner.field("size")), "found");
     assert_eq!(answer(partner.field("nothing")), "UnresolvedBase");
-}
-
-#[test]
-fn two_possible_bases() {
-    let view = order_view(
-        "
-if odoo_version >= 19:
-    Base = models.TransientModel
-else:
-    Base = models.Model
-
-class Order(Base):
-    _name = 'order'
-",
-    );
-    let order = model(&view, "order");
-    assert_eq!(answer(order.field("nothing")), "UnresolvedBase");
+    let wizard = model(&view, "wizard");
+    assert_eq!(answer(wizard.field("nothing")), "UnresolvedBase");
 }
 
 #[test]
@@ -120,10 +110,14 @@ class Order(models.Model):
     kinds = [('a', 'A')]
     first, second = fields.Char(), fields.Integer()
     third, *fourth = parts()
+    (fifth, sixth), seventh = parts()
 ",
     );
     let order = model(&view, "order");
-    for name in ["price", "code", "either", "third", "fourth"] {
+    let unclear = [
+        "price", "code", "either", "third", "fourth", "fifth", "sixth", "seventh",
+    ];
+    for name in unclear {
         assert_eq!(answer(order.field(name)), "ComputedMember", "{name}");
         assert_eq!(answer(order.member(name)), "found", "{name}");
     }
@@ -325,6 +319,7 @@ def greet(self):
     pass
 
 Partner.greet = greet
+Partner._check_size = check_size
 ",
         )
         .module(
@@ -337,6 +332,9 @@ setattr(models.BaseModel, 'greet', None)
         .module("order", &["base"], "");
     let greet = |module| answer(model(&sources.view(module), "res.partner").member("greet"));
     assert_eq!(greet("patch"), "RuntimeMembers");
+    let patched = sources.view("patch");
+    let check = model(&patched, "res.partner").member("_check_size");
+    assert_eq!(answer(check), "RuntimeMembers");
     assert_eq!(greet("patch_all"), "PatchedRegistry");
     assert_eq!(greet("order"), "absent");
     let users = answer(model(&sources.view("patch"), "res.users").member("greet"));
@@ -522,43 +520,5 @@ class Note(Early, models.Model):
             expected,
             "{name}"
         );
-    }
-}
-
-#[test]
-fn a_check_that_another_file_adds() {
-    let view = Sources::new("18.0")
-        .module(
-            "order",
-            &["base"],
-            "
-from odoo.addons.base.models import Partner
-
-Partner._check_size = check_size
-",
-        )
-        .view("order");
-    let partner = model(&view, "res.partner");
-    assert_eq!(answer(partner.member("_check_size")), "RuntimeMembers");
-}
-
-#[test]
-fn unpacking_into_nested_names() {
-    let view = Sources::new("18.0")
-        .module(
-            "order",
-            &["base"],
-            "
-class Order(models.Model):
-    _name = 'order'
-
-    (first, second), third = make()
-",
-        )
-        .view("order");
-    let order = model(&view, "order");
-    for name in ["first", "second", "third"] {
-        assert_eq!(answer(order.member(name)), "found");
-        assert_eq!(answer(order.field(name)), "ComputedMember");
     }
 }

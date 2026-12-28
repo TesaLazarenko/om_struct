@@ -3,7 +3,7 @@
 
 //! Parameters of fields after merging.
 
-use om_struct::{ModelRef, Value};
+use om_struct::{ModelRef, Value, View};
 
 use crate::sources::{Sources, model};
 
@@ -105,9 +105,9 @@ class Order(models.Model):
     assert_eq!(flags("state"), "True False False");
 }
 
-#[test]
-fn related_fields_take_parameters_from_the_target() {
-    let view = Sources::new("20.0")
+/// A field of another model, followed from `order` through `user`, which delegates to a partner.
+fn related_fields() -> View {
+    Sources::new("20.0")
         .module(
             "order",
             &["base"],
@@ -124,7 +124,9 @@ class User(models.Model):
     _name = 'user'
     _inherits = {'res.partner': 'partner_id'}
 
-    partner_id = fields.Many2one('res.partner', 'Contact', help='Who', required=True)
+    partner_id = fields.Many2one(
+        'res.partner', 'Contact', help='Who', required=True, ondelete='cascade'
+    )
 
 class Partner(models.Model):
     _inherit = 'res.partner'
@@ -132,18 +134,30 @@ class Partner(models.Model):
     name = fields.Char(help='Full name', readonly=True, compute='_compute_name')
 ",
         )
-        .view("order");
+        .view("order")
+}
+
+#[test]
+fn related_fields_take_parameters_from_the_target() {
+    let view = related_fields();
     let order = model(&view, "order");
     let partner = order.field("partner_id").found().unwrap();
     assert_eq!(partner.comodel(), Some(Value::Str("res.partner".into())));
     let target = partner.related_field().unwrap();
     assert_eq!(target.name(), "partner_id");
+    assert_eq!(target.model().name(), "user");
     assert_eq!(argument(order, "partner_id", "string"), "'Own'");
     assert_eq!(argument(order, "partner_id", "help"), "'Who'");
     assert_eq!(argument(order, "partner_id", "store"), "False");
     assert_eq!(argument(order, "partner_id", "required"), "False");
     assert_eq!(argument(order, "partner_name", "help"), "'Full name'");
-    assert_eq!(argument(order, "looped", "comodel_name"), "'looped'");
+    let looped = order.field("looped").found().unwrap().comodel();
+    assert!(matches!(looped, Some(Value::Computed(_))), "{looped:?}");
+}
+
+#[test]
+fn delegated_fields_are_related_fields() {
+    let view = related_fields();
     let user = model(&view, "user");
     assert_eq!(argument(user, "name", "related"), "'partner_id.name'");
     assert_eq!(argument(user, "name", "help"), "'Full name'");
@@ -298,7 +312,10 @@ class Extension(models.Model):
     size = fields.Integer(group_operator='min')
     rate = fields.Integer(aggregator='sum')
 ";
-    for (version, size, rate) in [("18.0", "'min'", "'max'"), ("20.0", "'max'", "'sum'")] {
+    for (version, size, rate, method) in [
+        ("18.0", "'min'", "'max'", "'xml'"),
+        ("20.0", "'max'", "'sum'", "'html'"),
+    ] {
         let view = Sources::new(version)
             .module("order", &["base"], text)
             .view("order");
@@ -308,6 +325,12 @@ class Extension(models.Model):
         assert_eq!(argument(order, "note", "sanitize"), "True");
         assert_eq!(argument(order, "note", "sanitize_tags"), "True");
         assert_eq!(argument(order, "note", "sanitize_attributes"), "False");
+        assert_eq!(argument(order, "note", "sanitize_output_method"), method);
+        let note = order.field("note").found().unwrap();
+        let all = note.arguments();
+        for name in ["sanitize_attributes", "sanitize_output_method"] {
+            assert_eq!(all.get(name).cloned(), note.argument(name), "{name}");
+        }
     }
 }
 
@@ -392,28 +415,6 @@ fn long_chains_of_related_fields_end() {
 }
 
 #[test]
-fn all_arguments_include_those_that_others_imply() {
-    let view = Sources::new("19.0")
-        .module(
-            "order",
-            &["base"],
-            "
-class Order(models.Model):
-    _name = 'order'
-    body = fields.Html(sanitize='email_outgoing')
-",
-        )
-        .view("order");
-    let order = model(&view, "order");
-    let body = order.field("body").found().unwrap();
-    let all = body.arguments();
-    for name in ["sanitize_tags", "sanitize_output_method"] {
-        assert!(body.argument(name).is_some());
-        assert_eq!(all.get(name).cloned(), body.argument(name));
-    }
-}
-
-#[test]
 fn all_arguments_of_models_that_lead_to_each_other() {
     let view = Sources::new("18.0")
         .module(
@@ -448,4 +449,111 @@ class Right(models.Model):
     }
     let size = model(&view, "left").field("size").found().unwrap();
     assert!(size.arguments().contains_key("group_operator"));
+}
+
+#[test]
+fn fields_that_are_kept_in_another_place() {
+    let text = "
+class Order(models.Model):
+    _name = 'order'
+
+    price = fields.Integer(company_dependent=True)
+    extra = fields.Integer(sparse='data')
+";
+    for (version, is_stored) in [("17.0", "False"), ("18.0", "True")] {
+        let view = Sources::new(version)
+            .module("order", &["base"], text)
+            .view("order");
+        let order = model(&view, "order");
+        assert_eq!(argument(order, "price", "store"), is_stored, "{version}");
+        assert_eq!(argument(order, "price", "copy"), "False");
+        assert_eq!(argument(order, "extra", "store"), "False");
+        assert_eq!(argument(order, "extra", "copy"), "False");
+    }
+}
+
+#[test]
+fn compute_of_a_related_field_counts_until_19() {
+    let text = "
+class Order(models.Model):
+    _name = 'order'
+
+    size = fields.Integer()
+    copied = fields.Integer(related='size', compute='_compute', inverse='_inverse')
+";
+    for (version, compute, readonly) in [("19.0", "'_compute'", "False"), ("20.0", "-", "True")] {
+        let view = Sources::new(version)
+            .module("order", &["base"], text)
+            .view("order");
+        let order = model(&view, "order");
+        assert_eq!(argument(order, "copied", "compute"), compute, "{version}");
+        assert_eq!(argument(order, "copied", "readonly"), readonly, "{version}");
+    }
+}
+
+#[test]
+fn amounts_that_come_from_a_parent_keep_a_currency() {
+    let view = Sources::new("18.0")
+        .module(
+            "offer",
+            &["base"],
+            "
+class Price(models.Model):
+    _name = 'price'
+
+    currency_id = fields.Many2one('res.currency')
+    amount = fields.Monetary(required=True)
+
+class Offer(models.Model):
+    _name = 'offer'
+    _inherits = {'price': 'price_id'}
+
+    price_id = fields.Many2one('price', required=True, ondelete='cascade')
+
+class Variant(models.Model):
+    _name = 'variant'
+    _inherits = {'price': 'price_id'}
+
+    price_id = fields.Many2one('price', required=True, ondelete='cascade')
+    amount = fields.Monetary(related='price_id.amount', inherited=True)
+",
+        )
+        .view("offer");
+    for name in ["offer", "variant"] {
+        let heir = model(&view, name);
+        assert_eq!(argument(heir, "amount", "currency_field"), "'currency_id'");
+    }
+    assert_eq!(
+        argument(model(&view, "variant"), "amount", "required"),
+        "True"
+    );
+}
+
+#[test]
+fn a_new_list_of_choices_forgets_the_old_actions() {
+    let view = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "
+class Order(models.Model):
+    _name = 'order'
+
+    state = fields.Selection([('draft', 'Draft')])
+
+class Extension(models.Model):
+    _inherit = 'order'
+
+    state = fields.Selection(selection_add=[('sent', 'Sent')], ondelete={'sent': 'cascade'})
+
+class Replacement(models.Model):
+    _inherit = 'order'
+
+    state = fields.Selection([('new', 'New')])
+",
+        )
+        .view("order");
+    let order = model(&view, "order");
+    assert_eq!(argument(order, "state", "selection"), "[('new', 'New')]");
+    assert_eq!(argument(order, "state", "ondelete"), "-");
 }

@@ -151,6 +151,7 @@ fn other_files_see_only_constants_that_never_change() {
             .view("order");
         selection(&view)
     };
+    assert_eq!(view("STATES = [('a', 'A')]\n"), "[('a', 'A')]");
     assert_eq!(
         view("STATES = [('a', 'A')]\nSTATES.append(('b', 'B'))\n"),
         "STATES"
@@ -219,11 +220,7 @@ fn several_star_imports_give_no_constants() {
 
 #[test]
 fn a_broken_file_gives_no_constants() {
-    for text in [
-        "STATES = [\n    ('a', 'A'),\n    ('b', \n\nOTHER = 1\n",
-        "STATES = [\n    ('a', 'A'),\n<<<<<<< HEAD\n    ('b', 'B'),\n=======\n]\n",
-        "STATES = [('a', 'A')]\nif True\n    pass\n",
-    ] {
+    let read = |text: &str| {
         let view = Sources::new("18.0")
             .file("addons/order/broken.py", text)
             .module(
@@ -232,7 +229,15 @@ fn a_broken_file_gives_no_constants() {
                 &format!("from .broken import STATES{ORDER}"),
             )
             .view("order");
-        assert_eq!(selection(&view), "STATES", "{text}");
+        selection(&view)
+    };
+    assert_eq!(read("STATES = [('a', 'A')]\n"), "[('a', 'A')]");
+    for text in [
+        "STATES = [\n    ('a', 'A'),\n    ('b', \n\nOTHER = 1\n",
+        "STATES = [\n    ('a', 'A'),\n<<<<<<< HEAD\n    ('b', 'B'),\n=======\n]\n",
+        "STATES = [('a', 'A')]\nif True\n    pass\n",
+    ] {
+        assert_eq!(read(text), "STATES", "{text}");
     }
 }
 
@@ -371,5 +376,7 @@ fn values_made_of_values_do_not_grow_without_limit() {
     }
     let models = format!("from .c39 import STATES{ORDER}");
     let view = sources.module("order", &["base"], &models).view("order");
-    assert!(selection(&view).len() < 1_000_000);
+    let shown = selection(&view);
+    assert!(shown.starts_with("[["), "{shown:.80}");
+    assert!(shown.len() < 1_000_000);
 }

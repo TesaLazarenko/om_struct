@@ -51,8 +51,9 @@ at run time.
 6. **The sources of Odoo are required.** Without them there is neither `BaseModel` nor the module `base` that every
    model inherits, so almost every answer would be "unknown". Classes of the ORM are read from these sources rather than
    built into the library.
-7. **No incremental engine and no cache on disk** until a real consumer shows that they are needed. Threads have passed
-   that check: with them loading takes 8.5 % of a cold start of mypy instead of 16 %.
+7. **No incremental engine like salsa and no cache on disk** until a real consumer shows that they are needed. Threads
+   have passed that check: with them loading takes 8.5 % of a cold start of mypy instead of 16 %. To run only the files
+   that a change reaches, a record of what every file took from others is enough.
 8. **Odoo itself checks the correctness:** its classes are built without a database and compared with our result.
 
 ## 3. How it is checked
@@ -100,8 +101,9 @@ flowchart TD
 | `FileFacts` and `Snapshot` | contents of 5845 files, order, version | 110 ms in 8 threads, 510 ms on one processor |
 | `View` | a snapshot and a set of modules | 0.7 ms for `sale`, 6 ms for all modules |
 
-`refresh()` with a new snapshot takes 65 ms after a change in one file and 5 ms when nothing has changed. All of
-Odoo 20 takes about 42 MB of memory, and the process that reads it up to 65 MB.
+`refresh()` with a new snapshot takes 9 ms after a change in one file and 6 ms when nothing has changed. With all of
+Odoo and OCA 19 (2401 modules) a new snapshot after a change takes about 20 ms. A process that has read all of Odoo 20
+takes about 75 MB of memory.
 
 Where this speed comes from:
 
@@ -110,7 +112,14 @@ Where this speed comes from:
   only wait for memory. Manifests and the check whether files have changed use all processors.
 - **What has not changed is not worked out again.** `refresh()` keeps the same list of modules when it is equal. A new
   snapshot first compares the size and time of all files that the last one read or looked for in vain. If everything is
-  in place, both snapshots share their data; otherwise only changed files are parsed, and classes are built again.
+  in place, both snapshots share their data. If only the contents of files of modules have changed, just these files and
+  those that took something from them are parsed and run again (`snapshot/redo.rs`), and the classes of the others stay.
+- **When that is not enough, everything is built.** This happens if a file appeared or disappeared, the order of imports
+  changed, the change is in a file of Odoo itself or in one that replaces its classes or fields, there is a package whose
+  `__init__.py` cannot be parsed, or a file that runs again would see something else than it saw the first time. It also
+  happens after a change in a file that was the first to import a folder without `__init__.py`, and in a package whose
+  names its own submodule takes with `from … import *`.
+- **A project keeps the data of the last snapshot** to start the next one from it, even when no snapshot is left.
 
 Borders between the layers:
 
@@ -286,6 +295,7 @@ apply:
 | `MemberTable` | members of one class in the order of writing, found by name; shared by `FileFacts` and `Class` | `member_table.rs` |
 | `Class` | one `class` after its imports are resolved: Python bases, model, `_inherit`, `_inherits`, members | `snapshot/class.rs` |
 | `Loaded` | classes by module in the order of registration and by full name, broken files, patches, places of all imports | `snapshot/loader.rs` |
+| `History` | what every run of a file gave, what it took from others, and the order | `snapshot/history.rs` |
 | `Memory` | what a project keeps between snapshots: facts of files and the last `Loaded` | `snapshot/memory.rs` |
 | `Registry` | all classes and models of a view; models refer to them by number | `view/mod.rs` |
 | `Model` | a model in a certain view: order of classes, bases, parents of `_inherits`, reasons for "unknown" | `view/mod.rs` |
@@ -389,7 +399,7 @@ src/
   syntax/          # the only place that knows ruff: text -> FileFacts, manifest, values
   project/         # directories, manifests, version, order of modules, fingerprint of files
   rules.rs         # all differences between Odoo 17-20
-  snapshot/        # reading in threads, memory between snapshots, following imports, definitions, their lines and text
+  snapshot/        # reading in threads, following imports, updates after changes, definitions, their lines and text
   view/            # building a model, delegation, merging arguments, Gap, fingerprint of the structure
 examples/          # show, dump, changed_signatures
 tests/
@@ -424,7 +434,7 @@ What to mind when you change the code:
 | Option | Why not |
 |---|---|
 | A separate registry for every question, without a snapshot | the least code, but "which module to add to `depends`" needs all modules at once |
-| salsa or another incremental engine | a new snapshot after a change takes less than 0.1 s, up to 0.2 s with all of OCA, and the old one answers meanwhile |
+| salsa or another incremental engine | running the files that a change reaches again is enough: a new snapshot after a change takes less than 0.01 s, about 0.02 s with all of OCA |
 | A cache of facts on disk | would save about 0.1 s but add rules for when it is stale. The API would not change, so it can be added later |
 | Importing Odoo and reading ready classes | needs all its Python packages, runs code of modules, and one broken file stops everything. Good for the comparison |
 

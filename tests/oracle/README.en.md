@@ -17,13 +17,19 @@ sh tests/oracle/run.sh /path/to/sources
 ```
 
 The script creates environments of Python (one for 17-18, another for 19-20), runs `dump.py` for every version and then
-the tests. The first run is longer because it installs packages; later ones take about half a minute.
+the tests. The first run is longer because it installs packages. After that what `dump.py` wrote is kept until the
+sources of Odoo, the packages of the environment or `dump.py` itself change: such a run takes seconds, and one that
+writes the files anew about a minute.
 
-Only the tests, when the files are already there:
+The tests are built with the profile `quick` of the root `Cargo.toml`: optimised, but rebuilt in seconds after a change
+of the code. Only the tests, when the files are already there:
 
 ```bash
-OM_STRUCT_ODOO_SOURCES=/path/to/sources cargo test --release --test oracle odoo_ -- --ignored
+OM_STRUCT_ODOO_SOURCES=/path/to/sources cargo test --profile quick --test oracle odoo_ -- --ignored
 ```
+
+A comparison also fails when noticeably less was compared than usual, or noticeably more was skipped: the limits are at
+the beginning of `tests/oracle.rs`. So a change that makes the library skip a part of the models cannot pass.
 
 ### OCA
 

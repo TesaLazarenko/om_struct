@@ -6,15 +6,13 @@
 set -eu
 sources=$1
 target=$(dirname "$0")/../../target/oracle
-mkdir -p "$target/stub"
-# python-ldap needs system headers; no model depends on what is inside it.
-printf 'import sys, types\nfor name in ("filter", "sasl"):\n    module = types.ModuleType("ldap." + name)\n    module.filter_format = None\n    sys.modules["ldap." + name] = module\n    globals()[name] = module\n' >"$target/stub/ldap.py"
+mkdir -p "$target"
 create() {
     environment=$target/venv-$1
     [ -d "$environment" ] || uv venv -q --python 3.12 "$environment"
     grep -viE '^(psycopg2|python-ldap)' "$sources/$1/requirements.txt" >"$target/requirements-$1.txt"
     uv pip install -q --python "$environment/bin/python" -r "$target/requirements-$1.txt" \
-        psycopg2-binary google-auth phonenumbers
+        psycopg2-binary==2.9.13 google-auth==2.63.7 phonenumbers==9.0.46
 }
 create 18.0
 create 20.0

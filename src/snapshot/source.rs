@@ -48,6 +48,15 @@ impl Source {
         }
     }
 
+    /// Whether both are one file, whatever it holds.
+    pub(super) fn is_same_file(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Package(path, _), Self::Package(other, _))
+            | (Self::File(path, _), Self::File(other, _)) => path == other,
+            _ => false,
+        }
+    }
+
     /// What is in the same place now, when it is not the same.
     fn changed(&self) -> Option<Self> {
         let place = match self {

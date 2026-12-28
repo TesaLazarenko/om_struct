@@ -76,3 +76,12 @@ allow_attributes_without_reason = "deny"
 lto = true
 codegen-units = 1
 strip = true
+
+# For tests that read all of Odoo, and the package that `uv run pytest` builds: optimised, but
+# rebuilt in seconds after a change.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+strip = false

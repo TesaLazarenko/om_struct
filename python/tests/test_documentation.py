@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 import subprocess
 import sys
@@ -13,7 +14,6 @@ import pytest
 from conftest import Sources
 
 ROOT = Path(__file__).parents[2]
-LANGUAGES = [".md", ".en.md"]
 DOCUMENTS = ["README", "python/README", "docs/architecture", "tests/oracle/README"]
 MODELS = """
 from odoo import fields, models
@@ -36,6 +36,20 @@ def example(document: str) -> str:
     """All pieces of Python of a document as one program."""
     text = (ROOT / document).read_text(encoding="utf-8")
     return "\n\n".join(re.findall(r"```python\n(.*?)```", text, re.DOTALL))
+
+
+def code_of(document: str) -> str:
+    """The examples without what a translation changes: docstrings and printed words."""
+    tree = ast.parse(example(document))
+    for node in ast.walk(tree):
+        match node:
+            case ast.Expr(value=ast.Constant(value=str()) as words):
+                words.value = ""
+            case ast.Call(func=ast.Name(id="print"), args=arguments):
+                for words in arguments:
+                    if isinstance(words, ast.Constant):
+                        words.value = ""
+    return ast.dump(tree)
 
 
 def run(sources: Sources, code: str) -> list[str]:
@@ -62,21 +76,25 @@ def test_languages_have_the_same_shape(document: str) -> None:
     assert shape(f"{document}.md") == shape(f"{document}.en.md")
 
 
-@pytest.mark.parametrize("language", LANGUAGES)
-def test_main_example_runs(sources: Sources, language: str) -> None:
+@pytest.mark.parametrize("document", ["README", "python/README"])
+def test_languages_have_the_same_code(document: str) -> None:
+    """So the examples of one language are enough to run."""
+    assert code_of(f"{document}.md") == code_of(f"{document}.en.md")
+
+
+def test_main_example_runs(sources: Sources) -> None:
     sources.module("sale_stock", ["base"], MODELS)
-    lines = run(sources, example(f"README{language}"))
+    lines = run(sources, example("README.md"))
     assert lines[:2] == ["many2one res.partner", "Customer"]
     assert lines[2].startswith("odoo.addons.sale_stock.models.Order ")
 
 
-@pytest.mark.parametrize("language", LANGUAGES)
-def test_example_runs(sources: Sources, language: str) -> None:
+def test_example_runs(sources: Sources) -> None:
     sources.module("sale", ["base"], MODELS)
     sources.module("sale_extra", ["sale"], "")
     lot = MODELS.replace("sale.order", "stock.lot")
     sources.module("stock", ["base"], lot)
-    code = example(f"python/README{language}")
+    code = example("python/README.md")
     code += '\nassert order is not None\nprint(code(order, "action_confirm"))\n'
     code += 'print(missing_depends(view, "sale.order"), missing_depends(view, "stock.lot"))\n'
     code += 'print(check_path(view, "sale.order", "partner_id.nope"))\n'
@@ -85,7 +103,7 @@ def test_example_runs(sources: Sources, language: str) -> None:
     assert lines[0].startswith("many2one res.partner ")
     assert lines[1] == "(self, force=False)"
     assert lines[2].startswith("odoo.addons.sale.models.Order ")
-    assert lines[3] in {"no such name", "такої назви немає"}
+    assert lines[3] == "такої назви немає"
     assert lines[4].startswith("# ")
     assert lines[4].endswith("models.py:10-11")
     assert lines[5:] == [
@@ -97,10 +115,9 @@ def test_example_runs(sources: Sources, language: str) -> None:
     ]
 
 
-@pytest.mark.parametrize("language", LANGUAGES)
-def test_example_is_typed(tmp_path: Path, language: str) -> None:
+def test_example_is_typed(tmp_path: Path) -> None:
     path = tmp_path / "example.py"
-    path.write_text(example(f"python/README{language}"), encoding="utf-8")
+    path.write_text(example("python/README.md"), encoding="utf-8")
     command = [sys.executable, "-m", "mypy", "--strict", "--cache-dir", str(tmp_path / "cache")]
     result = subprocess.run([*command, str(path)], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stdout

@@ -73,6 +73,10 @@ class Selection(Field):
     def __init__(self, selection=None, string=None, **kwargs):
         pass
 
+class Monetary(Field):
+    type = 'monetary'
+    currency_field = None
+
 class Many2one(Field):
     type = 'many2one'
 
@@ -137,7 +141,7 @@ impl Sources {
                 )
                 .file(
                     "odoo/odoo/fields/__init__.py",
-                    "from odoo.orm.fields import Char, Datetime, Field, Html, Id, Integer, Many2one, Selection\n",
+                    "from odoo.orm.fields import Char, Datetime, Field, Html, Id, Integer, Many2one, Monetary, Selection\n",
                 )
         };
         sources
