@@ -230,7 +230,8 @@ impl Loader<'_> {
         }
     }
 
-    /// The fields that Odoo adds to models; all models share them.
+    /// The fields that Odoo adds to models; models share them until a module replaces a class of
+    /// fields.
     fn implicit_fields(&mut self) -> Arc<[(ImplicitField, FieldFacts)]> {
         if let Some(known) = &self.implicit {
             return Arc::clone(known);

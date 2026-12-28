@@ -604,6 +604,7 @@ impl<'l> Loader<'l> {
                 .entry(module)
                 .or_default()
                 .insert(name.clone(), Target::Class(class));
+            self.implicit = None;
         }
     }
 

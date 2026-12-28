@@ -347,3 +347,61 @@ class Order(models.Model):
     assert_eq!(signature("total"), "(self)");
     assert_eq!(signature("build"), "(cls)");
 }
+
+#[test]
+fn the_last_of_several_definitions_in_a_class_counts() {
+    let view = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "
+class Order(models.Model):
+    _name = 'order'
+
+    first = fields.Char()
+    second = fields.Char()
+    third = fields.Char()
+    first = fields.Html()
+
+    def second(self):
+        pass
+
+    third = None
+",
+        )
+        .view("order");
+    let order = model(&view, "order");
+    assert_eq!(order.field("first").found().unwrap().kind(), "html");
+    assert_eq!(answer(order.field("second")), "absent");
+    assert_eq!(answer(order.method("second")), "found");
+    assert_eq!(answer(order.field("third")), "absent");
+    assert_eq!(answer(order.member("third")), "found");
+}
+
+#[test]
+fn service_fields_use_the_field_classes_of_that_moment() {
+    let view = Sources::new("18.0")
+        .module(
+            "zone",
+            &["base"],
+            "
+class ZonedDatetime(fields.Datetime):
+    type = 'zoned'
+
+class Before(models.Model):
+    _name = 'before'
+
+fields.Datetime = ZonedDatetime
+
+class After(models.Model):
+    _name = 'after'
+",
+        )
+        .view("zone");
+    let kind = |name| {
+        let field = model(&view, name).field("create_date");
+        field.found().unwrap().kind().to_owned()
+    };
+    assert_eq!(kind("before"), "datetime");
+    assert_eq!(kind("after"), "zoned");
+}

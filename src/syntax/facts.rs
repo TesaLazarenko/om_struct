@@ -120,6 +120,7 @@ impl WrittenMembers {
                 (MemberContent::Attribute, None)
             }
         };
+        let known = self.all.iter().len();
         let position = Arc::make_mut(&mut self.all).set(Member {
             name,
             place,
@@ -127,8 +128,8 @@ impl WrittenMembers {
             is_computed,
             content,
         });
-        let is_replaced = |last: &(u32, CallFacts)| last.0 >= position;
-        if self.calls.last().is_some_and(is_replaced) {
+        let is_replaced = (position as usize) < known;
+        if is_replaced {
             self.calls.retain(|(other, _)| *other != position);
         }
         self.calls.extend(call.map(|call| (position, call)));
