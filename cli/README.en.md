@@ -9,6 +9,16 @@ and Python are not needed. Odoo 17.0, 18.0, 19.0 and 20.0 are supported.
 It suits both people and AI agents that write modules. The command `check` finds names of fields, methods and models in
 a module that this version of Odoo does not have.
 
+When it helps:
+
+- **You override a method** and want to know who else changes it, in which order and with which arguments.
+- **You write `depends`, `related` or a domain** and are not sure that the field exists and that your module sees it.
+- **You move a module to a new version of Odoo** and look for names that are gone or have changed.
+- **An AI agent writes the code**, and you do not want it to guess the names of fields.
+
+A text search does not answer that: it does not know what your module depends on, which classes make up a model and in
+which order they are called.
+
 - [Installation](#installation)
 - [Where Odoo and the modules are](#where-odoo-and-the-modules-are)
 - [Commands](#commands)
@@ -26,8 +36,8 @@ The command itself takes the file for your processor, Intel/AMD (`x86_64`) or AR
 curl -fL --create-dirs -o ~/.local/bin/om-struct "https://github.com/TesaLazarenko/om_struct/releases/latest/download/om-struct-linux-$(uname -m)" && chmod +x ~/.local/bin/om-struct
 ```
 
-The directory `~/.local/bin` has to be in `PATH`. To update the program, run the same command again; to remove it, delete
-the file. The checksums are in the release, in the file `om-struct-SHA256SUMS`.
+The directory `~/.local/bin` has to be in `PATH`. To update the program, run the same command again; to remove it,
+delete the file. The checksums are in the release, in the file `om-struct-SHA256SUMS`.
 
 You can build it yourself with [Rust](https://rustup.rs):
 
@@ -48,6 +58,12 @@ addons = ["addons"]
 |---|---|
 | `odoo` | the directory that has `odoo/release.py`: a clone of the Odoo repository or `site-packages` |
 | `addons` | a list of directories that **hold** your modules, not the modules themselves. The modules of Odoo are added without it |
+
+Check that everything is found:
+
+```bash
+om-struct model sale.order
+```
 
 Relative paths start from this file, `~` is the home directory. The program looks for the file in the current directory
 and above. Instead of it or over it you can give `--odoo DIR` and `--addons DIR` (several times).
@@ -129,13 +145,13 @@ never checked: tests, names of arguments in overrides, views and data files
 When a method itself asks whether a name exists or a module is installed (`hasattr`, `'x' in self._fields`,
 `_get('stock').state`), `check` trusts it.
 
-"0 problems" does not mean that the module is right: `check` does not replace tests. In Odoo 17-20 itself it finds from 97
-to 133 problems per version. Mostly that is code that relies on a module outside of `depends`, and real mistakes.
+"0 problems" does not mean that the module is right: `check` does not replace tests. In Odoo 17-20 itself it finds from
+97 to 133 problems per version. Mostly that is code that relies on a module outside of `depends`, and real mistakes.
 
 ## For AI agents
 
-There is a ready [skill](skills/om-struct/SKILL.md): it tells the agent that the program exists, when to ask it and how to
-read the answers. For Claude Code install it like this:
+There is a ready [skill](skills/om-struct/SKILL.md): it tells the agent that the program exists, when to ask it and how
+to read the answers. For Claude Code install it like this:
 
 ```bash
 curl -fL --create-dirs -o ~/.claude/skills/om-struct/SKILL.md https://raw.githubusercontent.com/TesaLazarenko/om_struct/main/cli/skills/om-struct/SKILL.md
@@ -156,6 +172,10 @@ The agent reads the whole instruction from `om-struct help`. In Claude Code add 
 In small experiments with Claude models on Odoo 20 a weaker model (Haiku) answered exact questions about models twice as
 fast with the program, and a stronger one (Sonnet) about as fast as without it. The answers were equally correct.
 
+Another experiment: Haiku, a small module for Odoo 19 with two deliberate mistakes, 40 tasks in Python. Without the
+skill the agent did 14 of them in full, with the skill 36. The difference was the largest where it was asked about one
+thing: it noticed the second mistake nearby only when it ran the program.
+
 ## What the program does not do
 
 - It does not read XML, JavaScript, access rights, data files and tests of modules.
@@ -167,5 +187,5 @@ For programs in Python and Rust there is a [library](../README.en.md) with the s
 
 ## License
 
-[Apache-2.0](../LICENSE). `om-struct --licenses` prints the licenses of the code that is part of the ready file; they are
-also in [LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY).
+[Apache-2.0](../LICENSE). `om-struct --licenses` prints the licenses of the code that is part of the ready file; they
+are also in [LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY).

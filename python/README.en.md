@@ -6,6 +6,9 @@ The package tells which fields and methods an Odoo model has from the point of v
 arguments, who adds or overrides them and where that is written. Odoo is not started and no database is needed.
 What the library is and what it supports is described in the [main README](../README.en.md).
 
+If you need an answer in the terminal and not in your own code, take the [program `om-struct`](../cli/README.en.md): it
+answers the same questions with one command.
+
 - [Installation](#installation)
 - [First example](#first-example)
 - [Objects of the package](#objects-of-the-package)
@@ -16,17 +19,19 @@ What the library is and what it supports is described in the [main README](../RE
 
 ## Installation
 
-Python 3.10 or newer is required. One file suits all these versions of Python, so choose it by your system on the page of
-[releases](https://github.com/TesaLazarenko/om_struct/releases) (releases after `v0.3.2` have the files):
+Python 3.10 or newer is required. On Linux the command itself takes the ready package for your processor:
+
+```bash
+pip install "https://github.com/TesaLazarenko/om_struct/releases/download/v0.4.0/om_struct-0.4.0-cp310-abi3-manylinux_2_17_$(uname -m).whl"
+```
+
+The files of all versions are on the page of [releases](https://github.com/TesaLazarenko/om_struct/releases). One file
+suits all versions of Python, so choose it by your system:
 
 | System | The name of the file has |
 |---|---|
 | Linux, Intel or AMD | `manylinux_2_17_x86_64` |
 | Linux, ARM | `manylinux_2_17_aarch64` |
-
-```bash
-pip install ./downloaded-file.whl
-```
 
 On Alpine Linux and macOS the package has to be built, which needs [Rust](https://rustup.rs). From a clone of
 the repository:

@@ -2,74 +2,72 @@
 
 **Українська** | [English](README.en.md)
 
-Структура моделей Odoo з самих сорців: без запуску Odoo й без бази даних.
+Показує, з чого насправді складається модель Odoo: які в неї поля й методи, хто їх додав чи перевизначив, у якому
+порядку працює `super()` і в якому файлі це написано. Читає самі сорці, тож Odoo не запускається й база даних не
+потрібна.
 
-Модель в Odoo складається з класів, розкиданих по багатьох модулях. `om_struct` читає сорці Odoo й ваші модулі та
-відповідає, що вийде в підсумку:
+**Навіщо це.** Модель в Odoo розкидана по багатьох модулях: `sale.order` доповнюють десятки з них. Пошук по тексту
+знайде всі збіги, але не скаже, які з них бачить ваш модуль, що викличеться першим і чи існує поле в цій версії Odoo.
+`om_struct` відповідає на це за правилами самої Odoo (`_inherit`, `_inherits`, `depends`, порядок завантаження модулів).
 
-- які поля й методи має модель, якщо дивитися з вибраного модуля;
-- які аргументи приймає метод і з якими параметрами оголошено поле;
-- хто їх додав, хто перевизначив і в якому порядку працює `super()`;
-- у якому файлі й на яких рядках це написано.
+Підтримуються Odoo 17.0, 18.0, 19.0 і 20.0.
 
-Наслідування рахується за правилами Odoo (`_inherit`, `_inherits`, порядок завантаження модулів). Бібліотека придатна
-для лінтерів, плагінів mypy, редакторів, перевірок у CI та генераторів документації.
+## Що вибрати
 
-Підтримуються Odoo 17.0, 18.0, 19.0 і 20.0. Є крейт для Rust, пакет для Python і програма для термінала
-[`om-struct`](cli/README.md).
+Проєкт складається з трьох частин. Відповіді в них однакові, різниться лише те, як ви питаєте:
 
-## Швидкий старт
+| Частина | Для кого | Як отримати | Посібник |
+|---|---|---|---|
+| **Програма `om-struct`** | розробник у терміналі, AI-агент, перевірка в CI | один готовий файл для Linux | [cli/README.md](cli/README.md) |
+| **Пакет Python `om_struct`** | власний скрипт, лінтер чи плагін на Python | готовий пакет для Linux, Python 3.10+ | [python/README.md](python/README.md) |
+| **Крейт Rust `om_struct`** | інструмент на Rust | залежність на цей репозиторій | [розділ нижче](#крейт-rust) |
 
-Потрібні [Rust](https://rustup.rs) (потрібну версію `rustup` завантажить сам) і сорці Odoo.
-
-```bash
-git clone https://github.com/TesaLazarenko/om_struct.git
-```
-
-```bash
-cd om_struct
-```
-
-Хто визначає метод `_prepare_invoice` моделі `sale.order`, якщо дивитися з модуля `sale_stock`:
-
-```bash
-cargo run --release --example show -- --odoo /src/odoo --module sale_stock sale.order _prepare_invoice
-```
-
-```text
-      odoo.addons.sale_stock.models.sale_order.SaleOrder (self)  /src/odoo/addons/sale_stock/models/sale_order.py:304
-      odoo.addons.sale.models.sale_order.SaleOrder (self)  /src/odoo/addons/sale/models/sale_order.py:1417
-```
-
-Перший рядок це визначення, яке викликається. Кожне наступне отримує керування через `super()`.
-
-| Аргумент | Що вказати |
-|---|---|
-| `--odoo` | каталог, у якому лежить пакет `odoo`: клон репозиторію Odoo або `site-packages`. Стандартні модулі додаються самі |
-| `--addons` | каталог, **у якому лежать** ваші модулі, а не сам модуль. Можна повторити кілька разів |
-| `--module` | модуль, з погляду якого відповідати: він сам і все, від чого він залежить |
-| `--source` | надрукувати ще й код кожного визначення |
-| модель | наприклад `sale.order`. Без неї друкується список моделей |
-| поле або метод | без нього друкуються всі класи, поля й методи моделі |
+Якщо не певні, почніть з програми: її не треба програмувати.
 
 ## Програма `om-struct`
 
-Відповідає на ті самі питання в терміналі й перевіряє, чи немає в модулі неіснуючих назв. Це один файл для Linux, зручний
-і людині, і AI-агенту:
+Одна команда в терміналі замість пошуку по сорцях. Python, Rust і Odoo для неї встановлювати не треба, досить сорців
+Odoo.
+
+```bash
+curl -fL --create-dirs -o ~/.local/bin/om-struct "https://github.com/TesaLazarenko/om_struct/releases/latest/download/om-struct-linux-$(uname -m)" && chmod +x ~/.local/bin/om-struct
+```
+
+**Хто визначає метод і що викличеться першим**, якщо дивитися з модуля `sale_stock`:
+
+```bash
+om-struct method sale.order _action_confirm -m sale_stock
+```
+
+```text
+sale.order._action_confirm(self), seen from sale_stock
+defined in, the first is called first:
+  sale_stock  /src/odoo/addons/sale_stock/models/sale_order.py:219-221
+  sale  /src/odoo/addons/sale/models/sale_order.py:1237-1241
+```
+
+**Чи немає в модулі назв, яких не існує.** Зручно після написання коду й під час переходу на нову версію Odoo:
 
 ```bash
 om-struct check my_module
 ```
 
-Як установити й користуватися, описано в [посібнику для програми](cli/README.md).
+```text
+my_module: 1 problem in 1 fields and methods
+addons/my_module/models/sale.py:8  .product_uom: sale.order.line has no product_uom; similar: product_id, product_uom_id, product_type, product_uom_qty, product_uom_readonly
+```
 
-## Python
+**Для AI-агентів** є готовий [скіл](cli/README.md#для-ai-агентів): агент сам питає програму, перш ніж писати код, і
+перевіряє модуль після змін, а не вгадує назви полів.
 
-Потрібен Python 3.10 або новіший. [Випуски](https://github.com/TesaLazarenko/om_struct/releases) після `v0.3.2` мають готові пакети
-для Linux; зібрати пакет самому можна з клону, для цього потрібен Rust:
+Де програма шукає Odoo й ваші модулі, усі команди та налаштування описано в [посібнику для програми](cli/README.md).
+
+## Пакет Python
+
+Потрібен Python 3.10 або новіший. Команда бере готовий пакет для вашого процесора, Intel/AMD чи ARM:
 
 ```bash
-pip install ./python
+pip install "https://github.com/TesaLazarenko/om_struct/releases/download/v0.4.0/om_struct-0.4.0-cp310-abi3-manylinux_2_17_$(uname -m).whl"
 ```
 
 ```python
@@ -87,9 +85,9 @@ for step in order.method("_prepare_invoice").definitions:
     print(step.owner.qualified_name, step.extent)  # клас, файл і рядки
 ```
 
-Далі: [посібник для Python](python/README.md) з описом усіх об'єктів і готовими прикладами.
+Усі об'єкти, готові приклади й збірку для інших систем описано в [посібнику для Python](python/README.md).
 
-## Rust
+## Крейт Rust
 
 Крейт не опубліковано на crates.io, тому залежність указує на репозиторій:
 
@@ -123,7 +121,9 @@ fn main() -> Result<(), om_struct::Error> {
 
 Опис усіх типів відкриває `cargo doc --open`. Більші приклади лежать в [examples/](examples).
 
-## З чим ви працюєте
+## Як влаштована бібліотека
+
+Це стосується і Python, і Rust.
 
 ```mermaid
 flowchart LR
@@ -150,7 +150,7 @@ flowchart LR
 «Невідомо» буває, коли бракує модуля з `depends`, у файлі синтаксична помилка, назву моделі обчислює код або поле
 могли створити в базі (`x_…`).
 
-## Чого бібліотека не робить
+## Чого `om_struct` не робить
 
 - Не виводить типів даних: це справа mypy та подібних інструментів.
 - Не читає XML, JavaScript і прав доступу.
@@ -201,11 +201,13 @@ cd python && uv run pytest
 
 ### Новий випуск
 
-1. Підніміть `version` у `Cargo.toml` і закомітьте зміну разом з `Cargo.lock`.
+1. Підніміть `version` у `Cargo.toml`, ту саму версію впишіть у команди `pip install` в `README` і `python/README` обома
+   мовами (тест нагадає) і закомітьте зміну разом з `Cargo.lock`.
 2. Поставте тег із тією самою версією, наприклад `v0.3.3`, і запуште його.
 
-GitHub Actions перевірить код, збере пакети Python і програму `om-struct` для Linux, прожене на них тести й додасть їх до
-нового випуску. Якщо щось не пройшло, випуску не буде. Спробувати збірку без випуску можна на вкладці Actions: Release → Run workflow.
+GitHub Actions перевірить код, збере пакети Python і програму `om-struct` для Linux, прожене на них тести й додасть їх
+до нового випуску разом з поясненням з `.github/release-notes.md`, який файл кому потрібен. Якщо щось не пройшло,
+випуску не буде. Спробувати збірку без випуску можна на вкладці Actions: Release → Run workflow.
 
 ## Ліцензія
 

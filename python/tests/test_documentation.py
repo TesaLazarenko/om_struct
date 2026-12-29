@@ -82,6 +82,15 @@ def test_languages_have_the_same_code(document: str) -> None:
     assert code_of(f"{document}.md") == code_of(f"{document}.en.md")
 
 
+@pytest.mark.parametrize("document", ["README", "python/README"])
+@pytest.mark.parametrize("language", ["", ".en"])
+def test_the_package_to_install_is_of_this_version(document: str, language: str) -> None:
+    manifest = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    version = re.findall(r'^version = "(.+)"$', manifest, re.MULTILINE)
+    text = (ROOT / f"{document}{language}.md").read_text(encoding="utf-8")
+    assert re.findall(r"/download/v(.+)/om_struct-(.+)-cp310", text) == [(version[0],) * 2]
+
+
 def test_main_example_runs(sources: Sources) -> None:
     sources.module("sale_stock", ["base"], MODELS)
     lines = run(sources, example("README.md"))
