@@ -12,7 +12,7 @@ use std::thread;
 use super::loader::is_not_imported;
 use super::read_facts::read_facts;
 use crate::file_cache::{FileCache, Stamp};
-use crate::project::Layout;
+use crate::project::{Layout, MANIFEST};
 use crate::python_files::python_files;
 use crate::syntax::{FileFacts, Shared};
 use crate::threads::parsers;
@@ -88,6 +88,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 fn imported_files(folder: &Path) -> Vec<PathBuf> {
     let is_skipped = |inner: &Path| is_not_imported(inner) || inner == folder.join("addons");
     let mut files = python_files(folder, is_skipped);
-    files.retain(|path| !path.ends_with("__manifest__.py"));
+    files.retain(|path| !path.ends_with(MANIFEST));
     files
 }

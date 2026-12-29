@@ -12,14 +12,14 @@ use ruff_python_ast::{
 use ruff_text_size::Ranged;
 use rustc_hash::FxHashMap;
 
-use super::class_body::{class_facts, content_of};
+use super::class_body::{class_facts, read};
 use super::evaluate::evaluate;
 use super::facts::{ClassFacts, Condition, Statement, Step, WrittenContent};
 use super::known_values::KnownValues;
 use super::name_changes::NameChanges;
 use super::source_text::SourceText;
 use super::statements::{assigned, branches};
-use crate::text::{Name, Place};
+use crate::text::{Name, Place, is_odoo};
 use crate::value::Value;
 
 pub(super) fn steps(
@@ -211,7 +211,12 @@ impl ModuleBody<'_, '_> {
     /// Every target gets its value; `None` when only code knows it.
     fn assign(&mut self, targets: &[Expr], value: Option<&Expr>) {
         let pairs = targets.iter().flat_map(|target| assigned(target, value));
-        let pairs = pairs.map(|(name, value)| (name, value.map(|value| self.read(value))));
+        let pairs = pairs.map(|(name, value)| {
+            (
+                name,
+                value.map(|value| read(self.source, value, self.known.scope())),
+            )
+        });
         for (name, value) in pairs.collect::<Vec<_>>() {
             let name = name.id.as_str();
             let Some((value, known, content)) = value else {
@@ -232,12 +237,6 @@ impl ModuleBody<'_, '_> {
         }
     }
 
-    fn read<'e>(&self, value: &'e Expr) -> (&'e Expr, Value, WrittenContent) {
-        let known = evaluate(self.source, value, self.known.scope());
-        let content = content_of(self.source, value, &known, self.known.scope());
-        (value, known, content)
-    }
-
     /// What other files get when they import the name.
     fn constant(&self, name: &str) -> Statement {
         let name = self.source.name(name);
@@ -255,7 +254,9 @@ impl ModuleBody<'_, '_> {
         let assigned = value
             .as_name_expr()
             .and_then(|name| self.contents.get(name.id.as_str()));
-        assigned.cloned().unwrap_or_else(|| self.read(value).2)
+        assigned
+            .cloned()
+            .unwrap_or_else(|| read(self.source, value, self.known.scope()).2)
     }
 
     /// A call may add members to the classes of this file that it receives.
@@ -294,9 +295,7 @@ impl ModuleBody<'_, '_> {
         let is_outside = path
             .as_ref()
             .and_then(|path| path.as_str())
-            .is_some_and(|path| {
-                !path.starts_with('.') && path != "odoo" && !path.starts_with("odoo.")
-            });
+            .is_some_and(|path| !path.starts_with('.') && !is_odoo(path));
         if !is_outside {
             let line = self.source.line(call.range());
             self.push(Statement::DynamicImport { line });

@@ -15,11 +15,11 @@ use super::read_facts::{read_facts, unreadable};
 use super::source::{Source, SourceFile, Sources};
 use crate::file_cache::{FileCache, Stamp};
 use crate::member::FieldFacts;
-use crate::project::Layout;
+use crate::project::{Layout, MANIFEST};
 use crate::python_files::python_files;
 use crate::rules::{ImplicitField, Version};
 use crate::syntax::{Breakage, Condition, FileFacts, Shared, Statement, Step, mentioned_models};
-use crate::text::Name;
+use crate::text::{Name, first_part, is_odoo};
 use crate::value::{MAX_WEIGHT, Value};
 use rustc_hash::FxHashMap;
 
@@ -439,7 +439,7 @@ impl<'l> Loader<'l> {
                 let (name, target) = if let Some(alias) = alias {
                     (alias.clone(), path.clone())
                 } else {
-                    let first = Name::from(path.split('.').next().unwrap_or(path));
+                    let first = Name::from(first_part(path));
                     (first.clone(), first)
                 };
                 self.bind(file, name, Some(Target::Module(target)), is_certain);
@@ -479,7 +479,7 @@ impl<'l> Loader<'l> {
                 let is_found = found.is_some() || self.is_outside(&file.dotted, target);
                 let is_unclear = !self.is_from_odoo(&file.dotted, target);
                 let found = found.or(is_unclear.then_some(Target::Other));
-                let owner = target.split('.').next().unwrap_or(target);
+                let owner = first_part(target);
                 self.follow_unclear(file, name, &file.dotted, owner);
                 self.bind(file, name.clone(), found, is_certain);
                 is_found
@@ -634,7 +634,7 @@ impl<'l> Loader<'l> {
 
     /// Whether a dotted name starts with something that is not in the sources of Odoo.
     pub(super) fn is_outside(&self, file: &Name, dotted: &str) -> bool {
-        let first = dotted.split('.').next().unwrap_or(dotted);
+        let first = first_part(dotted);
         if !first
             .chars()
             .all(|character| character.is_alphanumeric() || character == '_')
@@ -651,7 +651,7 @@ impl<'l> Loader<'l> {
 
     /// Whether a dotted name starts with a module or a name of Odoo.
     fn is_from_odoo(&self, file: &Name, dotted: &str) -> bool {
-        let first = dotted.split('.').next().unwrap_or(dotted);
+        let first = first_part(dotted);
         let names = self.loaded.namespaces.get(file);
         match names.and_then(|names| names.get(first)) {
             Some(Target::Module(module) | Target::Member { module, .. }) => is_odoo(module),
@@ -713,10 +713,6 @@ impl<'l> Loader<'l> {
     }
 }
 
-fn is_odoo(dotted: &str) -> bool {
-    dotted == "odoo" || dotted.starts_with("odoo.")
-}
-
 /// How many runs there are; a project has far fewer files than `u32` counts.
 pub(super) fn count(runs: usize) -> u32 {
     u32::try_from(runs).unwrap_or(u32::MAX)
@@ -724,7 +720,7 @@ pub(super) fn count(runs: usize) -> u32 {
 
 pub(super) fn module_of(dotted: &str) -> Option<Name> {
     let rest = dotted.strip_prefix("odoo.addons.")?;
-    rest.split('.').next().map(Name::from)
+    Some(first_part(rest).into())
 }
 
 pub(super) fn is_addon(dotted: &str) -> bool {
@@ -751,7 +747,7 @@ fn import_source(file: &FileContext, level: u32, path: Option<&str>) -> Option<N
 fn mentioned_in_folder(folder: &Path) -> BTreeSet<Name> {
     let mut found = BTreeSet::new();
     for path in python_files(folder, is_not_imported) {
-        if !path.ends_with("__manifest__.py") && Stamp::of(&path).is_some() {
+        if !path.ends_with(MANIFEST) && Stamp::of(&path).is_some() {
             let bytes = fs::read(&path).unwrap_or_default();
             found.extend(mentioned_models(&String::from_utf8_lossy(&bytes)).unwrap_or_default());
         }

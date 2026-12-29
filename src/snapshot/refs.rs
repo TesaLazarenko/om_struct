@@ -7,11 +7,12 @@ use std::fmt;
 use std::path::Path;
 
 use super::Snapshot;
-use super::class::{ClassHandle, ModelName};
+use super::class::ClassHandle;
 use super::extent::Extent;
 use crate::member::Member;
 use crate::member::MemberContent;
 use crate::member_table::Key;
+use crate::model_name::ModelName;
 use crate::project::{Module, Unavailability};
 use crate::syntax::AutoInstall;
 use crate::text::Location;

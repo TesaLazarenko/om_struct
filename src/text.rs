@@ -12,6 +12,16 @@ use memchr::memchr2_iter;
 /// A shared string: names of models, fields, modules and pieces of source text.
 pub type Name = Arc<str>;
 
+/// Whether a dotted name is in the package `odoo`.
+pub(crate) fn is_odoo(dotted: &str) -> bool {
+    dotted == "odoo" || dotted.starts_with("odoo.")
+}
+
+/// The part of a dotted name before the first dot.
+pub(crate) fn first_part(dotted: &str) -> &str {
+    dotted.split_once('.').map_or(dotted, |(first, _)| first)
+}
+
 /// A range of UTF-8 bytes from the beginning of a file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Span {

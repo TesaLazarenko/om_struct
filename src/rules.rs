@@ -6,7 +6,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use crate::snapshot::ModelName;
+use crate::model_name::ModelName;
 use crate::text::Name;
 use crate::value::{Argument, Value};
 

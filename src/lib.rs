@@ -19,6 +19,7 @@ mod gap;
 mod lookup;
 mod member;
 mod member_table;
+mod model_name;
 mod problem;
 mod project;
 mod python_files;
@@ -35,12 +36,13 @@ pub use crate::error::Error;
 pub use crate::gap::Gap;
 pub use crate::lookup::Lookup;
 pub use crate::member::{Binding, Decorator, FieldFacts, MemberContent, MethodFacts};
+pub use crate::model_name::ModelName;
 pub use crate::problem::Problem;
 pub use crate::project::{Project, Unavailability};
 pub use crate::rules::Version;
 pub use crate::signature::{Parameter, ParameterKind, Signature};
 pub use crate::snapshot::{
-    Definition, DefinitionRef, Extent, MemberDefinitionRef, ModelName, ModuleRef, Snapshot,
+    Definition, DefinitionRef, Extent, MemberDefinitionRef, ModuleRef, Snapshot,
 };
 pub use crate::syntax::AutoInstall;
 pub use crate::text::{Location, Name, Span};

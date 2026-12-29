@@ -5,14 +5,15 @@
 
 use std::fmt;
 
-use super::{Model, ModelKind, ViewData};
+use super::{Model, ModelKind, ViewData, database_gap};
 use crate::gap::Gap;
 use crate::lookup::Lookup;
 use crate::member::{Binding, FieldFacts, MemberContent, MethodFacts};
 use crate::member_table::Key;
+use crate::model_name::ModelName;
 use crate::rules::Version;
 use crate::signature::Signature;
-use crate::snapshot::{Definition, DefinitionRef, MemberDefinitionRef, ModelName, ModuleRef};
+use crate::snapshot::{Definition, DefinitionRef, MemberDefinitionRef, ModuleRef};
 
 /// A model as the view sees it.
 #[derive(Clone, Copy)]
@@ -156,16 +157,9 @@ impl<'v> ModelRef<'v> {
     /// The method with this name, also when an assignment above hides it.
     #[must_use]
     pub fn method(&self, name: &str) -> Lookup<MethodRef<'v>> {
-        let method = self.definitions(name).find_map(|definition| {
-            let MemberContent::Method(facts) = definition.content() else {
-                return None;
-            };
-            Some(MethodRef {
-                model: *self,
-                definition,
-                facts,
-            })
-        });
+        let method = self
+            .definitions(name)
+            .find_map(|definition| MethodRef::of(*self, definition));
         method.map_or_else(|| self.missing(name), Lookup::Found)
     }
 
@@ -180,14 +174,7 @@ impl<'v> ModelRef<'v> {
     pub fn methods(&self) -> impl Iterator<Item = MethodRef<'v>> + use<'v> {
         let model = *self;
         let definitions = self.linearization().flat_map(|class| class.members());
-        let methods = definitions.filter_map(|definition| match definition.content() {
-            MemberContent::Method(facts) => Some(MethodRef {
-                model,
-                definition,
-                facts,
-            }),
-            _ => None,
-        });
+        let methods = definitions.filter_map(move |definition| MethodRef::of(model, definition));
         first_by_name(methods.collect(), MethodRef::name)
     }
 
@@ -233,9 +220,7 @@ impl<'v> ModelRef<'v> {
         if self.model.kind == ModelKind::Abstract && version.is_implicit_field(name) {
             gaps.push(Gap::AbstractModelField { field: name.into() });
         }
-        if name.starts_with("x_") {
-            gaps.push(Gap::DatabaseName { name: name.into() });
-        }
+        gaps.extend(database_gap(name));
         if gaps.is_empty() {
             Lookup::Absent
         } else {
@@ -400,6 +385,18 @@ pub struct MethodRef<'v> {
 }
 
 impl<'v> MethodRef<'v> {
+    /// The method that a definition gives the model; `None` when it is not a method.
+    fn of(model: ModelRef<'v>, definition: MemberDefinitionRef<'v>) -> Option<Self> {
+        let MemberContent::Method(facts) = definition.content() else {
+            return None;
+        };
+        Some(Self {
+            model,
+            definition,
+            facts,
+        })
+    }
+
     /// The model that has the method.
     #[must_use]
     pub fn model(&self) -> ModelRef<'v> {

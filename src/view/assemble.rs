@@ -7,10 +7,12 @@ use std::iter::once;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{ClassStep, Model, ModelKind, Node, Registry, bases_after};
+use super::order::bases_after;
+use super::{ClassStep, Model, ModelKind, Node, Registry};
 use crate::gap::Gap;
 use crate::member::{FieldFacts, MemberContent};
-use crate::snapshot::{Class, ClassHandle, ModelName, SnapshotData};
+use crate::model_name::ModelName;
+use crate::snapshot::{Class, ClassHandle, SnapshotData};
 use crate::text::Name;
 use crate::value::Value;
 

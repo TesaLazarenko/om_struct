@@ -174,7 +174,12 @@ impl ClassBody<'_, '_> {
             self.note_namespace(target.range());
         }
         let pairs = targets.iter().flat_map(|target| assigned(target, value));
-        let pairs = pairs.map(|(target, value)| (target, value.map(|value| self.read(value))));
+        let pairs = pairs.map(|(target, value)| {
+            (
+                target,
+                value.map(|value| read(self.source, value, self.known.scope())),
+            )
+        });
         for (target, value) in pairs.collect::<Vec<_>>() {
             let name = target.id.as_str();
             let place = self.source.place(target.range(), statement);
@@ -189,12 +194,6 @@ impl ClassBody<'_, '_> {
                 self.slots(value, statement);
             }
         }
-    }
-
-    fn read<'e>(&self, value: &'e Expr) -> (&'e Expr, Value, WrittenContent) {
-        let known = evaluate(self.source, value, self.known.scope());
-        let content = content_of(self.source, value, &known, self.known.scope());
-        (value, known, content)
     }
 
     /// Adds the attributes of records that `__slots__` names.
@@ -255,6 +254,17 @@ pub(super) fn content_of(
         (None, Value::Computed(_)) => WrittenContent::Computed,
         (None, _) => WrittenContent::Attribute,
     }
+}
+
+/// An assigned expression with its value and what it makes of a member.
+pub(super) fn read<'e>(
+    source: &SourceText<'_>,
+    value: &'e Expr,
+    scope: Scope<'_>,
+) -> (&'e Expr, Value, WrittenContent) {
+    let known = evaluate(source, value, scope);
+    let content = content_of(source, value, &known, scope);
+    (value, known, content)
 }
 
 /// `@name.setter` and its kin change a property that already exists.

@@ -5,12 +5,13 @@
 
 use std::sync::Arc;
 
-use super::class::{Class, ClassHandle, ModelName};
+use super::class::{Class, ClassHandle};
 use super::loader::{FileContext, Loader};
 use crate::c3::merge_or_list;
 use crate::member::Member;
 use crate::member::{FieldFacts, MemberContent};
 use crate::member_table::MemberTable;
+use crate::model_name::ModelName;
 use crate::rules::{ImplicitField, WrittenModel};
 use crate::signature::ParameterKind;
 use crate::syntax::{CallFacts, ClassFacts, WrittenMembers};

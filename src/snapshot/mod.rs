@@ -21,7 +21,6 @@ use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::sync::Arc;
 
-pub use self::class::ModelName;
 pub(crate) use self::class::{Class, ClassHandle};
 pub use self::extent::Extent;
 pub(crate) use self::loader::BrokenFile;

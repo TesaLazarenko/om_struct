@@ -12,19 +12,9 @@ use std::sync::Arc;
 use super::extent::Extent;
 use crate::file_cache::Stamp;
 use crate::member_table::MemberTable;
+use crate::model_name::ModelName;
 use crate::text::{Location, Name, Place};
 use crate::value::{Attributes, Value};
-
-/// The model that a class builds.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum ModelName {
-    /// The name is known.
-    Literal(Name),
-    /// The name is computed by code.
-    Dynamic,
-    /// The class does not build a model: a plain Python class or a class of the ORM.
-    NotAModel,
-}
 
 /// A shared class; equal only to itself.
 #[derive(Clone)]

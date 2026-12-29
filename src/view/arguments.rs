@@ -12,7 +12,7 @@ use super::refs::{FieldRef, ModelRef};
 use super::selection::{merged_ondelete, merged_selection};
 use crate::field_parameters::{FLAGS, IMPLIED, SET_BY_ODOO, TAKEN_FROM_TARGET};
 use crate::member::FieldFacts;
-use crate::snapshot::ModelName;
+use crate::model_name::ModelName;
 use crate::text::Name;
 use crate::value::Value;
 

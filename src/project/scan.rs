@@ -18,7 +18,7 @@ use crate::syntax::{ManifestFacts, SyntaxProblem, parse_manifest};
 use crate::text::Name;
 use crate::threads;
 
-const MANIFEST: &str = "__manifest__.py";
+pub(crate) const MANIFEST: &str = "__manifest__.py";
 
 /// The modules of all directories. Of those with the same name the first one is taken.
 #[derive(Debug, Default)]

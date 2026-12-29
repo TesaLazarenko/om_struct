@@ -98,12 +98,7 @@ impl<'m> Availability<'m> {
 
     fn own_reason(&mut self, name: &'m Name) -> Option<Unavailability> {
         let Some(module) = self.modules.get(name) else {
-            let is_unreadable = self.unreadable.contains_key(name);
-            return Some(if is_unreadable {
-                Unavailability::UnreadableManifest
-            } else {
-                Unavailability::Missing
-            });
+            return Some(without_manifest(self.unreadable, name));
         };
         if !module.manifest.installable {
             return Some(Unavailability::NotInstallable);
@@ -208,5 +203,17 @@ impl<'m> LoadOrder<'m> {
         };
         self.keys.insert(name, key.clone());
         Some(key)
+    }
+}
+
+/// Why a name without a readable manifest is not loaded.
+pub(super) fn without_manifest(
+    unreadable: &BTreeMap<Name, UnreadableManifest>,
+    name: &str,
+) -> Unavailability {
+    if unreadable.contains_key(name) {
+        Unavailability::UnreadableManifest
+    } else {
+        Unavailability::Missing
     }
 }

@@ -139,7 +139,7 @@ impl View {
 
 /// A model as a view sees it.
 #[pyclass(frozen, eq, hash, module = "om_struct")]
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Model {
     view: om_struct::View,
     name: Name,
@@ -291,8 +291,8 @@ impl Field {
 
     /// The model that has the field, also when the field is delegated.
     #[getter]
-    fn model(&self) -> PyResult<Model> {
-        Ok(Model::new(&self.model.view, self.model.get()?))
+    fn model(&self) -> Model {
+        self.model.clone()
     }
 
     /// The type as Odoo names it: `many2one`.
@@ -394,8 +394,8 @@ impl Method {
 
     /// The model that has the method.
     #[getter]
-    fn model(&self) -> PyResult<Model> {
-        Ok(Model::new(&self.model.view, self.model.get()?))
+    fn model(&self) -> Model {
+        self.model.clone()
     }
 
     #[getter]
@@ -437,8 +437,8 @@ impl Attribute {
 
     /// The model that has the attribute.
     #[getter]
-    fn model(&self) -> PyResult<Model> {
-        Ok(Model::new(&self.model.view, self.model.get()?))
+    fn model(&self) -> Model {
+        self.model.clone()
     }
 
     /// All definitions, the one that wins first.

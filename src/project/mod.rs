@@ -15,6 +15,7 @@ use std::sync::Arc;
 pub(crate) use self::modules::Module;
 pub use self::modules::Unavailability;
 use self::modules::{load_order, mark_unavailable};
+pub(crate) use self::scan::MANIFEST;
 use self::scan::Scan;
 use crate::error::Error;
 use crate::file_cache::FileCache;
@@ -222,8 +223,7 @@ impl Layout {
     pub(crate) fn unavailability(&self, name: &str) -> Option<Unavailability> {
         match self.modules.get(name) {
             Some(module) => module.unavailable.clone(),
-            None if self.unreadable.contains_key(name) => Some(Unavailability::UnreadableManifest),
-            None => Some(Unavailability::Missing),
+            None => Some(modules::without_manifest(&self.unreadable, name)),
         }
     }
 
