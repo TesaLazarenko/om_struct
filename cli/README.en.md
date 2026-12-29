@@ -134,7 +134,15 @@ to 133 problems per version. Mostly that is code that relies on a module outside
 
 ## For AI agents
 
-Add this to `CLAUDE.md` or `AGENTS.md` of your project:
+There is a ready [skill](skills/om-struct/SKILL.md): it tells the agent that the program exists, when to ask it and how to
+read the answers. For Claude Code install it like this:
+
+```bash
+curl -fL --create-dirs -o ~/.claude/skills/om-struct/SKILL.md https://raw.githubusercontent.com/TesaLazarenko/om_struct/main/cli/skills/om-struct/SKILL.md
+```
+
+To give the skill to the whole team, put the file into `.claude/skills/om-struct/` of your project. For agents without
+skills two lines in `AGENTS.md` or `CLAUDE.md` are enough:
 
 ```text
 - `om-struct` shows what Odoo models consist of, as a module sees them through its depends. Ask it before you use or

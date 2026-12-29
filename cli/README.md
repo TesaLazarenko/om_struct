@@ -132,7 +132,15 @@ never checked: tests, names of arguments in overrides, views and data files
 
 ## Для AI-агентів
 
-Додайте в `CLAUDE.md` або `AGENTS.md` свого проєкту:
+Є готовий [скіл](skills/om-struct/SKILL.md): з нього агент знає, що програма існує, коли її питати і як читати відповіді.
+Для Claude Code встановіть його так:
+
+```bash
+curl -fL --create-dirs -o ~/.claude/skills/om-struct/SKILL.md https://raw.githubusercontent.com/TesaLazarenko/om_struct/main/cli/skills/om-struct/SKILL.md
+```
+
+Щоб скіл мала вся команда, покладіть файл у `.claude/skills/om-struct/` свого проєкту. Агентам, які не підтримують
+скілів, вистачить двох рядків у `AGENTS.md` або `CLAUDE.md`:
 
 ```text
 - `om-struct` shows what Odoo models consist of, as a module sees them through its depends. Ask it before you use or
