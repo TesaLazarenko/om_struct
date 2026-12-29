@@ -3,7 +3,7 @@
 
 //! Turns the facts of a class into a class with resolved bases, fields and model.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use super::class::{Class, ClassHandle};
 use super::loader::{FileContext, Loader};
@@ -95,6 +95,9 @@ impl Loader<'_> {
             inherits,
             members: Arc::default(),
             qualified_name,
+            digest: OnceLock::new(),
+            field_classes: OnceLock::new(),
+            field_digest: OnceLock::new(),
         };
         let names_model = ["_name", "_inherit"]
             .iter()

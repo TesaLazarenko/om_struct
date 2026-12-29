@@ -7,7 +7,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use super::extent::Extent;
 use crate::file_cache::Stamp;
@@ -45,6 +45,12 @@ pub(crate) struct Class {
     /// `_inherits` as pairs of a model and a field; `None` when it is computed.
     pub(crate) inherits: Option<Vec<(Name, Name)>>,
     pub(crate) members: Arc<MemberTable>,
+    /// The part of fingerprints that comes from this class, found when first asked for.
+    pub(crate) digest: OnceLock<u64>,
+    /// The classes of the fields of its members, each one once.
+    pub(crate) field_classes: OnceLock<Box<[ClassHandle]>>,
+    /// The part of fingerprints that the class gives when it is a class of fields.
+    pub(crate) field_digest: OnceLock<u64>,
 }
 
 impl Class {

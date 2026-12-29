@@ -45,10 +45,13 @@ impl View {
                 .linearization(&registry.classes)
                 .filter(|class| classes.insert(class))
             {
-                add_class(&mut digest, class);
-                let used = class.members.iter().filter_map(class_of_field);
-                used.filter(|class| field_classes.insert(class))
-                    .for_each(|class| add_field_class(&mut digest, class));
+                digest.add(*class.digest.get_or_init(|| class_digest(class)));
+                let used = class
+                    .field_classes
+                    .get_or_init(|| used_field_classes(class));
+                for class in used.iter().filter(|class| field_classes.insert(class)) {
+                    digest.add(*class.field_digest.get_or_init(|| field_class_digest(class)));
+                }
             }
         }
         digest.finish()
@@ -76,16 +79,24 @@ fn add_model(digest: &mut Digest, model: &Model, classes: &[ClassHandle]) {
     }
 }
 
-fn add_class(digest: &mut Digest, class: &Class) {
+fn used_field_classes(class: &Class) -> Box<[ClassHandle]> {
+    let mut found = FxHashSet::default();
+    let used = class.members.iter().filter_map(class_of_field);
+    used.filter(|class| found.insert(*class)).cloned().collect()
+}
+
+fn class_digest(class: &Class) -> u64 {
+    let mut digest = Digest::new();
     digest.add((&class.model, &class.inherit, &class.inherits));
     for member in class.members.iter() {
         digest.add((&member.name, member.is_implicit, member.is_computed));
         match &member.content {
-            MemberContent::Field(field) => add_field(digest, field),
-            MemberContent::Method(method) => add_method(digest, method),
+            MemberContent::Field(field) => add_field(&mut digest, field),
+            MemberContent::Method(method) => add_method(&mut digest, method),
             MemberContent::Attribute => digest.add("attribute"),
         }
     }
+    digest.finish()
 }
 
 fn class_of_field(member: &Member) -> Option<&ClassHandle> {
@@ -97,7 +108,8 @@ fn class_of_field(member: &Member) -> Option<&ClassHandle> {
 
 /// What the parameters of fields take from their class: its bases, the names in them and the
 /// values of flags.
-fn add_field_class(digest: &mut Digest, class: &ClassHandle) {
+fn field_class_digest(class: &ClassHandle) -> u64 {
+    let mut digest = Digest::new();
     for class in std::iter::once(class).chain(&class.ancestry) {
         digest.add((&class.qualified_name, class.members.iter().len()));
         for member in class.members.iter() {
@@ -105,8 +117,9 @@ fn add_field_class(digest: &mut Digest, class: &ClassHandle) {
         }
     }
     for flag in FLAGS {
-        add_optional(digest, class.attribute(flag));
+        add_optional(&mut digest, class.attribute(flag));
     }
+    digest.finish()
 }
 
 fn add_field(digest: &mut Digest, field: &FieldFacts) {
