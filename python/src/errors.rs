@@ -57,7 +57,7 @@ create_exception!(
     "The file cannot be read any more."
 );
 
-pub(crate) fn to_python(error: &om_struct::Error) -> PyErr {
+pub(crate) fn to_exception(error: &om_struct::Error) -> PyErr {
     let message = error.to_string();
     match error {
         om_struct::Error::NotOdoo { .. } => NotOdooError::new_err(message),

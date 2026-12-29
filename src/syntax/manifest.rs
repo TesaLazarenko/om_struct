@@ -6,7 +6,7 @@
 use ruff_python_ast::{Expr, Stmt};
 
 use super::evaluate::{Scope, evaluate, evaluate_literal};
-use super::facts::{AutoInstall, ManifestFacts, SyntaxProblem};
+use super::facts::{AutoInstall, LineProblem, ManifestFacts};
 use super::parsed;
 use super::shared::Shared;
 use super::source_text::SourceText;
@@ -14,7 +14,7 @@ use crate::text::Name;
 use crate::value::Value;
 
 /// Reads a manifest: a file with one dictionary literal.
-pub(crate) fn parse_manifest(text: &str) -> Result<ManifestFacts, SyntaxProblem> {
+pub(crate) fn parse_manifest(text: &str) -> Result<ManifestFacts, LineProblem> {
     let module = parsed(text);
     let shared = Shared::default();
     let source = SourceText::new(text, &shared);
@@ -30,19 +30,19 @@ pub(crate) fn parse_manifest(text: &str) -> Result<ManifestFacts, SyntaxProblem>
     }
 }
 
-fn not_a_dictionary() -> SyntaxProblem {
-    SyntaxProblem {
+fn not_a_dictionary() -> LineProblem {
+    LineProblem {
         line: 1,
         message: "the file must hold one dictionary literal".into(),
     }
 }
 
-fn manifest_facts(items: &[(Value, Value)]) -> Result<ManifestFacts, SyntaxProblem> {
+fn manifest_facts(items: &[(Value, Value)]) -> Result<ManifestFacts, LineProblem> {
     let find = |name: &str| {
         let item = items.iter().rfind(|(key, _)| key.as_str() == Some(name));
         item.map(|(_, value)| value)
     };
-    let depends = names(find("depends")).ok_or_else(|| SyntaxProblem {
+    let depends = names(find("depends")).ok_or_else(|| LineProblem {
         line: 1,
         message: "`depends` must be a list of module names".into(),
     })?;

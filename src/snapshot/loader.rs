@@ -71,9 +71,9 @@ pub(super) type Implicit = Arc<[(ImplicitField, FieldFacts)]>;
 pub(super) enum Target {
     Module(Name),
     Class(ClassHandle),
-    /// `name` of `module`; looked up only when it is needed.
-    Member {
-        module: Name,
+    /// `name` of `py_module`; looked up only when it is needed.
+    Deferred {
+        py_module: Name,
         name: Name,
     },
     /// A value; what the name stands for only when the name is not unclear.
@@ -130,7 +130,7 @@ pub(super) struct Redo {
     pub(super) now: u32,
     /// How many of its children it has met.
     pub(super) child: usize,
-    pub(super) has_failed: bool,
+    pub(super) has_given_up: bool,
 }
 
 impl<'l> Loader<'l> {
@@ -190,9 +190,9 @@ impl<'l> Loader<'l> {
     }
 
     /// A class of Odoo itself by its dotted name.
-    pub(super) fn core_class(&mut self, module: &str, name: &str) -> Option<ClassHandle> {
-        let member = Target::Member {
-            module: module.into(),
+    pub(super) fn core_class(&mut self, py_module: &str, name: &str) -> Option<ClassHandle> {
+        let member = Target::Deferred {
+            py_module: py_module.into(),
             name: name.into(),
         };
         match self.resolve(member)? {
@@ -208,12 +208,12 @@ impl<'l> Loader<'l> {
         let mut is_unclear = self.is_unclear(file, first);
         let mut current = self.resolve(target)?;
         for part in parts {
-            let Target::Module(module) = current else {
+            let Target::Module(py_module) = current else {
                 return None;
             };
-            is_unclear |= self.read(&module, part).is_unclear;
-            current = self.resolve(Target::Member {
-                module,
+            is_unclear |= self.read(&py_module, part).is_unclear;
+            current = self.resolve(Target::Deferred {
+                py_module,
                 name: part.into(),
             })?;
         }
@@ -242,18 +242,18 @@ impl<'l> Loader<'l> {
         let mut current = target;
         let mut is_unclear = false;
         for _ in 0..MAX_REEXPORTS {
-            let Target::Member { module, name } = &current else {
+            let Target::Deferred { py_module, name } = &current else {
                 return Some(current.or_other(is_unclear));
             };
-            if !is_addon(module) {
-                self.run(module);
+            if !is_addon(py_module) {
+                self.run(py_module);
             }
-            let answer = self.read(module, name);
+            let answer = self.read(py_module, name);
             is_unclear |= answer.is_unclear;
             current = match answer.target {
                 Some(next) if next != current => next,
                 _ => {
-                    let child: Name = format!("{module}.{name}").into();
+                    let child: Name = format!("{py_module}.{name}").into();
                     if !self.exists(&child) {
                         return None;
                     }
@@ -340,7 +340,7 @@ impl<'l> Loader<'l> {
                 if is_addon(dotted)
                     && let Some(frame) = self.running.last_mut()
                 {
-                    frame.trace.is_fixed = true;
+                    frame.trace.cannot_run_alone = true;
                 }
                 true
             }
@@ -477,8 +477,8 @@ impl<'l> Loader<'l> {
             Statement::Alias { name, target } => {
                 let found = self.lookup(&file.dotted, target);
                 let is_found = found.is_some() || self.is_outside(&file.dotted, target);
-                let is_unclear = !self.is_from_odoo(&file.dotted, target);
-                let found = found.or(is_unclear.then_some(Target::Other));
+                let is_not_from_odoo = !self.is_from_odoo(&file.dotted, target);
+                let found = found.or(is_not_from_odoo.then_some(Target::Other));
                 let owner = first_part(target);
                 self.follow_unclear(file, name, &file.dotted, owner);
                 self.bind(file, name.clone(), found, is_certain);
@@ -524,7 +524,7 @@ impl<'l> Loader<'l> {
         let mut target = target;
         if !is_certain {
             let is_of_odoo = match &target {
-                Some(Target::Member { module, .. }) => is_odoo(module),
+                Some(Target::Deferred { py_module, .. }) => is_odoo(py_module),
                 other => other.is_none(),
             };
             let found = target.clone().and_then(|target| self.resolve(target));
@@ -603,8 +603,8 @@ impl<'l> Loader<'l> {
         if is_addon {
             return self.addon_member(source, name);
         }
-        let member = Target::Member {
-            module: source.clone(),
+        let member = Target::Deferred {
+            py_module: source.clone(),
             name: name.clone(),
         };
         let is_tried = |condition: &Condition| matches!(condition, Condition::Trying(_));
@@ -644,7 +644,9 @@ impl<'l> Loader<'l> {
         let names = self.loaded.namespaces.get(file);
         match names.and_then(|names| names.get(first)) {
             None => true,
-            Some(Target::Module(module) | Target::Member { module, .. }) => !is_odoo(module),
+            Some(Target::Module(py_module) | Target::Deferred { py_module, .. }) => {
+                !is_odoo(py_module)
+            }
             Some(Target::Class(_) | Target::Constant(_) | Target::Other) => false,
         }
     }
@@ -654,7 +656,9 @@ impl<'l> Loader<'l> {
         let first = first_part(dotted);
         let names = self.loaded.namespaces.get(file);
         match names.and_then(|names| names.get(first)) {
-            Some(Target::Module(module) | Target::Member { module, .. }) => is_odoo(module),
+            Some(Target::Module(py_module) | Target::Deferred { py_module, .. }) => {
+                is_odoo(py_module)
+            }
             _ => false,
         }
     }
@@ -664,22 +668,22 @@ impl<'l> Loader<'l> {
         let Some(class) = self.class_named(&file.dotted, value) else {
             return;
         };
-        let Some(Target::Module(module)) = self.lookup(&file.dotted, owner) else {
+        let Some(Target::Module(py_module)) = self.lookup(&file.dotted, owner) else {
             return;
         };
-        if !is_addon(&module) && self.run(&module) {
+        if !is_addon(&py_module) && self.run(&py_module) {
             let order = Arc::make_mut(&mut self.loaded.history.order);
             order.replaced.push(Replacement {
-                module: module.clone(),
+                py_module: py_module.clone(),
                 name: name.clone(),
                 at: order.now(),
             });
-            let names = self.loaded.namespaces.entry(module).or_default();
+            let names = self.loaded.namespaces.entry(py_module).or_default();
             Arc::make_mut(names).insert(name.clone(), Target::Class(class));
             self.implicit = None;
             // Running it again alone would not take the change back.
             if let Some(frame) = self.running.last_mut() {
-                frame.trace.is_fixed = true;
+                frame.trace.cannot_run_alone = true;
             }
         }
     }

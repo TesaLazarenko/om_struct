@@ -316,7 +316,7 @@ impl Version {
             &OLD_SERVICE
         };
         let newest: &[&str] = if self >= Self::V20 {
-            &NEWEST_SERVICE
+            &SERVICE_SINCE_20
         } else {
             &[]
         };
@@ -375,7 +375,7 @@ const NEW_SERVICE: [&str; 4] = [
     "_setup_done__",
     "_table_object_definitions",
 ];
-const NEWEST_SERVICE: [&str; 2] = ["_fields_update_order__", "_inherit__"];
+const SERVICE_SINCE_20: [&str; 2] = ["_fields_update_order__", "_inherit__"];
 
 /// What every Python object has.
 const OBJECT_ATTRIBUTES: [&str; 18] = [

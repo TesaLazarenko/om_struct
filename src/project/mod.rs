@@ -22,7 +22,7 @@ use crate::file_cache::FileCache;
 use crate::problem::Problem;
 use crate::rules::Version;
 use crate::snapshot::{Memory, Snapshot};
-use crate::syntax::{ManifestFacts, SyntaxProblem, parse_series};
+use crate::syntax::{LineProblem, ManifestFacts, parse_series};
 use crate::text::Name;
 use rustc_hash::FxHashMap;
 
@@ -45,7 +45,7 @@ struct Caches {
 }
 
 /// Manifests of modules, or why they are not readable.
-type ManifestCache = FileCache<Result<ManifestFacts, SyntaxProblem>>;
+type ManifestCache = FileCache<Result<ManifestFacts, LineProblem>>;
 
 /// What the manifests say.
 #[derive(Debug, PartialEq)]
@@ -65,7 +65,7 @@ pub(crate) struct Layout {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct UnreadableManifest {
     pub(crate) path: PathBuf,
-    pub(crate) problem: SyntaxProblem,
+    pub(crate) problem: LineProblem,
 }
 
 impl Project {

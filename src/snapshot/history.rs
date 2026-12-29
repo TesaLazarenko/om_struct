@@ -26,7 +26,7 @@ pub(super) struct Answer {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Segment {
     /// Classes that build models, in the order of registration.
-    pub(super) models: Vec<ClassHandle>,
+    pub(super) definitions: Vec<ClassHandle>,
     pub(super) broken: Vec<BrokenFile>,
     /// The last file that replaces functions of Odoo that build models.
     pub(super) patch: Option<Arc<Path>>,
@@ -48,7 +48,7 @@ pub(super) struct Trace {
     /// Dotted names of classes of addons that get members from here.
     pub(super) extended_classes: Vec<Name>,
     /// Whether the file cannot run again alone.
-    pub(super) is_fixed: bool,
+    pub(super) cannot_run_alone: bool,
 }
 
 impl Default for Trace {
@@ -60,7 +60,7 @@ impl Default for Trace {
             segments: vec![Segment::default()],
             classes: Vec::new(),
             extended_classes: Vec::new(),
-            is_fixed: false,
+            cannot_run_alone: false,
         }
     }
 }
@@ -113,7 +113,7 @@ pub(super) struct Order {
 /// A name of a module of Odoo that a file gave another meaning.
 #[derive(Clone, Debug)]
 pub(super) struct Replacement {
-    pub(super) module: Name,
+    pub(super) py_module: Name,
     pub(super) name: Name,
     /// How many runs had ended by then.
     pub(super) at: u32,
@@ -144,9 +144,9 @@ impl History {
     }
 
     /// Whether a name of a module of Odoo got another meaning after `now` runs had ended.
-    pub(super) fn is_replaced_after(&self, module: &str, name: &str, now: u32) -> bool {
+    pub(super) fn is_replaced_after(&self, py_module: &str, name: &str, now: u32) -> bool {
         self.order.replaced.iter().any(|replaced| {
-            replaced.at >= now && *replaced.module == *module && *replaced.name == *name
+            replaced.at >= now && *replaced.py_module == *py_module && *replaced.name == *name
         })
     }
 
@@ -176,9 +176,9 @@ impl History {
             };
             loaded.broken.extend_from_slice(&segment.broken);
             let Some(module) = &run.module else { continue };
-            if !segment.models.is_empty() {
+            if !segment.definitions.is_empty() {
                 let models = loaded.definitions.entry(module.clone()).or_default();
-                models.extend_from_slice(&segment.models);
+                models.extend_from_slice(&segment.definitions);
             }
             if let Some(path) = &segment.patch {
                 loaded.patches.insert(module.clone(), Arc::clone(path));

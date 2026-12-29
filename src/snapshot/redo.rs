@@ -65,7 +65,7 @@ impl<'l> Loader<'l> {
     /// `None` when the run cannot be replaced alone.
     fn run_again(&mut self, id: usize) -> Option<()> {
         let before = Arc::clone(self.loaded.history.run(id)?);
-        if before.trace.is_fixed {
+        if before.trace.cannot_run_alone {
             return None;
         }
         let file = self.loaded.sources.get(&before.dotted)?.file()?;
@@ -75,7 +75,7 @@ impl<'l> Loader<'l> {
             id,
             now: before.started,
             child: 0,
-            has_failed: false,
+            has_given_up: false,
         });
         self.running.push(Frame {
             id,
@@ -86,7 +86,11 @@ impl<'l> Loader<'l> {
         let trace = self.running.pop()?.trace;
         let redo = self.redo.take()?;
         let is_same_order = trace.children == before.trace.children;
-        if redo.has_failed || !is_same_order || trace.is_fixed || self.loaded.has_other_sources {
+        if redo.has_given_up
+            || !is_same_order
+            || trace.cannot_run_alone
+            || self.loaded.has_other_sources
+        {
             return None;
         }
         let run = Run {
@@ -164,8 +168,8 @@ impl<'l> Loader<'l> {
         let order = Arc::clone(&self.loaded.history.order);
         let attached = order.attachments.get(&before.dotted).into_iter().flatten();
         for attachment in attached.filter(|attachment| attachment.after == after) {
-            let module: Name = format!("{}.{}", before.dotted, attachment.part).into();
-            self.attach(&before.dotted, &attachment.part, &module);
+            let py_module: Name = format!("{}.{}", before.dotted, attachment.part).into();
+            self.attach(&before.dotted, &attachment.part, &py_module);
         }
     }
 
@@ -176,12 +180,13 @@ impl<'l> Loader<'l> {
             .filter_map(|id| self.loaded.history.run(id))
             .all(|run| {
                 let seen = run.trace.partial.iter();
-                seen.filter(|((module, _), _)| module == file)
-                    .all(|((module, name), answer)| {
-                        answer.target == self.meaning(module, name)
+                seen.filter(|((py_module, _), _)| py_module == file).all(
+                    |((py_module, name), answer)| {
+                        answer.target == self.meaning(py_module, name)
                             && answer.is_unclear
                                 == unclear.is_some_and(|names| names.contains(name))
-                    })
+                    },
+                )
             });
         if !is_as_before {
             self.give_up();
@@ -190,7 +195,7 @@ impl<'l> Loader<'l> {
 
     pub(super) fn give_up(&mut self) {
         if let Some(redo) = &mut self.redo {
-            redo.has_failed = true;
+            redo.has_given_up = true;
         }
     }
 }

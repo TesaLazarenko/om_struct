@@ -23,8 +23,8 @@ use ruff_text_size::Ranged;
 
 pub use self::facts::AutoInstall;
 pub(crate) use self::facts::{
-    Breakage, CallFacts, ClassFacts, Condition, FileFacts, ManifestFacts, Statement, Step,
-    SyntaxProblem, WrittenMembers,
+    Breakage, CallFacts, ClassFacts, Condition, FileFacts, LineProblem, ManifestFacts, Statement,
+    Step, WrittenMembers,
 };
 pub(crate) use self::manifest::{parse_manifest, parse_series};
 use self::name_changes::NameChanges;
@@ -59,8 +59,8 @@ fn parsed(text: &str) -> Parsed<ModModule> {
         .unwrap_or_else(|| ruff_python_parser::parse_unchecked_source("", PySourceType::Python))
 }
 
-fn first_error(module: &Parsed<ModModule>, source: &SourceText<'_>) -> Option<SyntaxProblem> {
-    module.errors().first().map(|error| SyntaxProblem {
+fn first_error(module: &Parsed<ModModule>, source: &SourceText<'_>) -> Option<LineProblem> {
+    module.errors().first().map(|error| LineProblem {
         line: source.line(error.range()),
         message: error.error.to_string().into(),
     })

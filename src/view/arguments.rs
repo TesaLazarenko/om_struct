@@ -124,7 +124,7 @@ impl<'v, 's> Merged<'v, 's> {
             is_taker_alike: OnceCell::new(),
             steps,
         };
-        merged.related = merged.written("related");
+        merged.related = merged.own_argument("related");
         merged
     }
 
@@ -142,18 +142,18 @@ impl<'v, 's> Merged<'v, 's> {
             "readonly" | "copy" | "required" => self.source_argument(name),
             "currency_field" => self.source_argument(name).or_else(|| self.usual_currency()),
             _ if TAKEN_FROM_TARGET.contains(&name) => self.source_argument(name),
-            _ if self.is_unknown(name) => self.argument_for_taker(name),
+            _ if self.is_foreign(name) => self.argument_for_taker(name),
             _ => None,
         }
     }
 
     /// The parameter as the model that defines the field has it.
     fn source_argument(&self, name: &str) -> Option<Value> {
-        let own = self.written(name);
+        let own = self.own_argument(name);
         let is_free = own.is_none() || name == "selection";
         if is_free && self.is_related() {
             let is_listed = TAKEN_FROM_TARGET.contains(&name);
-            if is_listed || self.is_unknown(name) {
+            if is_listed || self.is_foreign(name) {
                 return match self.target() {
                     Some(target) if is_listed => target.argument(name),
                     Some(target) if target.field.delegation().is_some() => None,
@@ -179,7 +179,7 @@ impl<'v, 's> Merged<'v, 's> {
 
     /// Whether classes of fields do not know the parameter, such as `tracking`. A related field
     /// takes such parameters from its target.
-    fn is_unknown(&self, name: &str) -> bool {
+    fn is_foreign(&self, name: &str) -> bool {
         let class = self.field.facts().class();
         let mut classes = once(class).chain(&class.ancestry);
         classes.all(|class| class.members.get(name).is_none())
@@ -189,7 +189,7 @@ impl<'v, 's> Merged<'v, 's> {
     /// only from the definitions of the field and only when the model accepts it, which
     /// `_valid_field_parameter` decides by running code.
     fn argument_for_taker(&self, name: &str) -> Option<Value> {
-        let value = self.written(name)?;
+        let value = self.own_argument(name)?;
         let is_accepted = *self
             .is_taker_alike
             .get_or_init(|| accepts_the_same(self.taker, self.field.source()));
@@ -213,12 +213,12 @@ impl<'v, 's> Merged<'v, 's> {
 
     /// A delegated field that a model writes itself, with `related` and `inherited=True`.
     fn repeats_parent_field(&self) -> bool {
-        let inherited = self.written("inherited");
+        let inherited = self.own_argument("inherited");
         inherited.as_ref().and_then(Value::truth) == Some(true) && self.is_related()
     }
 
     /// The parameter after merging the definitions, without looking at other fields.
-    fn written(&self, name: &str) -> Option<Value> {
+    fn own_argument(&self, name: &str) -> Option<Value> {
         let facts = &self.facts;
         let version = self.field.source().version();
         let passed = |name: &str| facts.iter().find_map(|facts| facts.argument(name));

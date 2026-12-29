@@ -180,7 +180,7 @@ pub enum AutoInstall {
 
 /// Why a text cannot be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SyntaxProblem {
+pub(crate) struct LineProblem {
     pub(crate) line: u32,
     pub(crate) message: Name,
 }

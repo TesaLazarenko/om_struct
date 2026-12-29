@@ -26,44 +26,44 @@ pub(super) enum Progress {
 
 impl Loader<'_> {
     /// What `name` of a module gives, noted as something that the running file took from it.
-    pub(super) fn read(&mut self, module: &Name, name: &str) -> Answer {
-        match self.progress(module) {
+    pub(super) fn read(&mut self, py_module: &Name, name: &str) -> Answer {
+        match self.progress(py_module) {
             Some(Progress::Later) => return Answer::default(),
-            Some(Progress::Running) => return self.read_running(module, name),
-            Some(Progress::Ended) => self.note_read(module),
+            Some(Progress::Running) => return self.read_running(py_module, name),
+            Some(Progress::Ended) => self.note_read(py_module),
             Some(Progress::Own) | None => {}
         }
-        self.check_replaced(module, name);
-        self.answer(module, name)
+        self.check_replaced(py_module, name);
+        self.answer(py_module, name)
     }
 
     /// The names that `from module import *` gives.
-    pub(super) fn read_public(&mut self, module: &Name) -> Vec<(Name, Target)> {
-        match self.progress(module) {
-            Some(Progress::Running) => self.fix_running(module),
-            Some(Progress::Ended) => self.note_read(module),
+    pub(super) fn read_public(&mut self, py_module: &Name) -> Vec<(Name, Target)> {
+        match self.progress(py_module) {
+            Some(Progress::Running) => self.forbid_running_alone(py_module),
+            Some(Progress::Ended) => self.note_read(py_module),
             Some(Progress::Later | Progress::Own) | None => {}
         }
-        let later = self.attached_later(module);
-        let names = self.loaded.namespaces.get(module).into_iter();
+        let later = self.attached_later(py_module);
+        let names = self.loaded.namespaces.get(py_module).into_iter();
         names
             .flat_map(|names| names.iter())
             .filter(|(name, _)| !name.starts_with('_'))
-            .filter(|(name, _)| !later.contains(*name) || self.meaning(module, name).is_some())
+            .filter(|(name, _)| !later.contains(*name) || self.meaning(py_module, name).is_some())
             .map(|(name, target)| (name.clone(), target.clone()))
             .collect()
     }
 
-    fn answer(&self, module: &Name, name: &str) -> Answer {
+    fn answer(&self, py_module: &Name, name: &str) -> Answer {
         Answer {
-            target: self.meaning(module, name),
-            is_unclear: self.is_unclear(module, name),
+            target: self.meaning(py_module, name),
+            is_unclear: self.is_unclear(py_module, name),
         }
     }
 
     /// The same as [`Self::read`] from a module that is still running.
-    fn read_running(&mut self, module: &Name, name: &str) -> Answer {
-        let key = (module.clone(), Name::from(name));
+    fn read_running(&mut self, py_module: &Name, name: &str) -> Answer {
+        let key = (py_module.clone(), Name::from(name));
         let answer = match &self.redo {
             Some(redo) => {
                 let before = self.loaded.history.run(redo.id);
@@ -74,7 +74,7 @@ impl Loader<'_> {
                     Answer::default()
                 })
             }
-            None => self.answer(module, name),
+            None => self.answer(py_module, name),
         };
         if let Some(frame) = self.running.last_mut() {
             frame.trace.partial.insert(key, answer.clone());
@@ -84,18 +84,18 @@ impl Loader<'_> {
 
     /// What `name` of a module stands for, leaving out the submodule of that name: that one is
     /// found anyway, so it makes no difference whether its package has the name yet.
-    pub(super) fn meaning(&self, module: &str, name: &str) -> Option<Target> {
-        let target = self.loaded.namespaces.get(module)?.get(name)?;
+    pub(super) fn meaning(&self, py_module: &str, name: &str) -> Option<Target> {
+        let target = self.loaded.namespaces.get(py_module)?.get(name)?;
         let is_submodule = matches!(target, Target::Module(found)
-            if found.strip_prefix(module).and_then(|rest| rest.strip_prefix('.')) == Some(name)
+            if found.strip_prefix(py_module).and_then(|rest| rest.strip_prefix('.')) == Some(name)
                 && self.loaded.namespaces.contains_key(found));
         (!is_submodule).then(|| target.clone())
     }
 
     /// How far a module has come; `None` for a folder and for what has not been found yet.
-    pub(super) fn progress(&self, module: &Name) -> Option<Progress> {
+    pub(super) fn progress(&self, py_module: &Name) -> Option<Progress> {
         let history = &self.loaded.history;
-        let id = *history.order.ids.get(module)?;
+        let id = *history.order.ids.get(py_module)?;
         if self.running.last().is_some_and(|frame| frame.id == id) {
             return Some(Progress::Own);
         }
@@ -111,13 +111,13 @@ impl Loader<'_> {
     }
 
     /// A file that runs again sees only the last meaning of a name of Odoo.
-    pub(super) fn check_replaced(&mut self, module: &Name, name: &str) {
+    pub(super) fn check_replaced(&mut self, py_module: &Name, name: &str) {
         let Some(redo) = &self.redo else { return };
-        if !is_addon(module)
+        if !is_addon(py_module)
             && self
                 .loaded
                 .history
-                .is_replaced_after(module, name, redo.now)
+                .is_replaced_after(py_module, name, redo.now)
         {
             self.give_up();
         }
@@ -125,23 +125,23 @@ impl Loader<'_> {
 
     /// Notes that the running file reads a module that has run. What files of Odoo itself give
     /// changes only when they take it from addons.
-    fn note_read(&mut self, module: &Name) {
-        let run = self.loaded.history.run_of(module);
+    fn note_read(&mut self, py_module: &Name) {
+        let run = self.loaded.history.run_of(py_module);
         let may_change =
-            is_addon(module) || run.is_some_and(|(_, run)| !run.trace.reads.is_empty());
+            is_addon(py_module) || run.is_some_and(|(_, run)| !run.trace.reads.is_empty());
         if may_change && let Some(frame) = self.running.last_mut() {
-            frame.trace.reads.insert(module.clone());
+            frame.trace.reads.insert(py_module.clone());
         }
     }
 
     /// Makes a running file one that cannot run again alone: nobody would notice a new name that
     /// `from … import *` misses.
-    fn fix_running(&mut self, module: &Name) {
+    fn forbid_running_alone(&mut self, py_module: &Name) {
         self.give_up();
-        let id = self.loaded.history.order.ids.get(module);
+        let id = self.loaded.history.order.ids.get(py_module);
         let frame = self.running.iter_mut().find(|frame| Some(&frame.id) == id);
         if let Some(frame) = frame {
-            frame.trace.is_fixed = true;
+            frame.trace.cannot_run_alone = true;
         }
     }
 
@@ -153,10 +153,10 @@ impl Loader<'_> {
         };
         let order = Arc::clone(&self.loaded.history.order);
         for attachment in order.attachments.get(package).into_iter().flatten() {
-            let module: Name = format!("{package}.{}", attachment.part).into();
+            let py_module: Name = format!("{package}.{}", attachment.part).into();
             if attachment.at > now {
                 later.insert(attachment.part.clone());
-            } else if attachment.at == now && !order.ids.contains_key(&module) {
+            } else if attachment.at == now && !order.ids.contains_key(&py_module) {
                 // No run ends with a folder, so it may have come before or after this point.
                 self.give_up();
             }
@@ -165,12 +165,12 @@ impl Loader<'_> {
     }
 
     /// Gives a package the name of its submodule unless it uses the name for something else.
-    pub(super) fn attach(&mut self, package: &Name, part: &str, module: &Name) {
+    pub(super) fn attach(&mut self, package: &Name, part: &str, py_module: &Name) {
         if let Some(names) = self.loaded.namespaces.get_mut(package) {
             let names = Arc::make_mut(names);
             names
                 .entry(part.into())
-                .or_insert_with(|| Target::Module(module.clone()));
+                .or_insert_with(|| Target::Module(py_module.clone()));
         }
     }
 

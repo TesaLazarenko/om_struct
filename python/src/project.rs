@@ -11,7 +11,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use crate::definition::{Definition, Module};
-use crate::errors::to_python;
+use crate::errors::to_exception;
 use crate::problem::{Problem, problems};
 use crate::view::View;
 
@@ -44,7 +44,7 @@ impl Project {
             Some(version) => om_struct::Project::open_as(odoo, addons, version),
             None => om_struct::Project::open(odoo, addons),
         });
-        let project = project.map_err(|error| to_python(&error))?;
+        let project = project.map_err(|error| to_exception(&error))?;
         Ok(Self(Mutex::new(project)))
     }
 
@@ -65,7 +65,7 @@ impl Project {
     /// Reads the manifests again, so that the next snapshot sees new and removed modules.
     fn refresh(&self, python: Python<'_>) -> PyResult<()> {
         let result = python.detach(|| self.lock().refresh());
-        result.map_err(|error| to_python(&error))
+        result.map_err(|error| to_exception(&error))
     }
 
     /// Changes when a file of the module, of its dependencies or of Odoo itself does.
@@ -74,7 +74,7 @@ impl Project {
             let project = self.lock().clone();
             project.fingerprint(module)
         });
-        result.map_err(|error| to_python(&error))
+        result.map_err(|error| to_exception(&error))
     }
 
     fn __repr__(&self, python: Python<'_>) -> String {
@@ -98,7 +98,7 @@ impl Snapshot {
     /// The models as one module sees them.
     fn view(&self, python: Python<'_>, module: &str) -> PyResult<View> {
         let result = python.detach(|| self.0.view(module));
-        result.map(View).map_err(|error| to_python(&error))
+        result.map(View).map_err(|error| to_exception(&error))
     }
 
     /// The models with every module that Odoo can load.

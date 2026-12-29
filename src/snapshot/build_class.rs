@@ -115,7 +115,7 @@ impl Loader<'_> {
         self.describe_model(&mut class);
         let handle = ClassHandle::new(class);
         if let Some(segment) = self.segment() {
-            segment.models.push(handle.clone());
+            segment.definitions.push(handle.clone());
         }
         handle
     }

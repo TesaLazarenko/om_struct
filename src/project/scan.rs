@@ -14,7 +14,7 @@ use crate::error::Error;
 use crate::file_cache::Stamp;
 use crate::problem::Problem;
 use crate::rules::Version;
-use crate::syntax::{ManifestFacts, SyntaxProblem, parse_manifest};
+use crate::syntax::{LineProblem, ManifestFacts, parse_manifest};
 use crate::text::Name;
 use crate::threads;
 
@@ -43,7 +43,7 @@ struct Candidate {
     is_link: bool,
 }
 
-type ReadManifest = Result<ManifestFacts, SyntaxProblem>;
+type ReadManifest = Result<ManifestFacts, LineProblem>;
 
 impl Scan {
     pub(super) fn read(
@@ -180,7 +180,7 @@ fn read_manifest(found: &Candidate, cache: &ManifestCache) -> Option<ReadManifes
     let stamp = Stamp::of(&path)?;
     Some(match cache.read(&path, stamp, parse) {
         Ok(manifest) => (*manifest).clone(),
-        Err(error) => Err(SyntaxProblem {
+        Err(error) => Err(LineProblem {
             line: 1,
             message: error.to_string().into(),
         }),
@@ -188,7 +188,7 @@ fn read_manifest(found: &Candidate, cache: &ManifestCache) -> Option<ReadManifes
 }
 
 fn parse(bytes: Vec<u8>) -> ReadManifest {
-    let text = String::from_utf8(bytes).map_err(|_| SyntaxProblem {
+    let text = String::from_utf8(bytes).map_err(|_| LineProblem {
         line: 1,
         message: "the file is not UTF-8".into(),
     })?;

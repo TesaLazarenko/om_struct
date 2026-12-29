@@ -76,7 +76,7 @@ impl Extent {
     /// Reads these lines from the file.
     fn text(&self, python: Python<'_>) -> PyResult<String> {
         let text = python.detach(|| self.0.text());
-        text.map_err(|error| errors::to_python(&error))
+        text.map_err(|error| errors::to_exception(&error))
     }
 
     fn __str__(&self) -> String {
