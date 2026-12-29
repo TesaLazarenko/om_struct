@@ -88,7 +88,7 @@ Project → Snapshot → View → Model → Field, Method, Attribute
 | `Snapshot` | all modules at one moment | `view(module)`, `view_all()`, `modules`, `module_of(path)`, `definition_of(name)`, `problems`, `has_changed_files()` |
 | `View` | what one module sees | `model(name)`, `lookup(name)`, `models`, `modules`, `gaps`, `fingerprint()` |
 | `Module` | a module | `name`, `path`, `depends`, `auto_install`, `definitions`, `unavailability` |
-| `Model` | a model as the view sees it | `field(name)`, `method(name)`, `member(name)`, `lookup(name)`, `fields`, `methods`, `linearization`, `declared_by`, `kind`, `inherits`, `gaps` |
+| `Model` | a model as the view sees it | `field(name)`, `method(name)`, `member(name)`, `lookup(name)`, `lookup_field(name)`, `lookup_method(name)`, `fields`, `methods`, `linearization`, `declared_by`, `kind`, `inherits`, `gaps` |
 | `Field` | a field after all definitions are merged | `kind`, `comodel`, `argument(name)`, `arguments`, `definitions`, `delegation`, `related_field` |
 | `Method` | a method with all its overrides | `signature`, `binding`, `definitions` |
 | `Attribute` | an attribute that is neither a field nor a method | `name`, `definitions` |
@@ -166,14 +166,13 @@ def check_path(view: View, model_name: str, path: str) -> str | None:
 
 
 def what_is_missing(model: Model, name: str) -> str | None:
-    if model.lookup(name).status is Status.ABSENT:
-        # A mixin may count on the fields of the models that inherit it.
-        is_mixin = model.kind is ModelKind.ABSTRACT
-        return None if is_mixin else f"{model.name} has no field {name}"
-    member = model.member(name)
-    if member is None or member.definitions[0].is_computed:
+    if model.lookup_field(name).status is not Status.ABSENT:
         return None
-    return f"{name} of {model.name} is not a field"
+    if model.lookup(name).status is Status.FOUND:
+        return f"{name} of {model.name} is not a field"
+    # A mixin may count on the fields of the models that inherit it.
+    is_mixin = model.kind is ModelKind.ABSTRACT
+    return None if is_mixin else f"{model.name} has no field {name}"
 ```
 
 A whole trial plugin of mypy is in [tests/mypy_plugin.py](tests/mypy_plugin.py).

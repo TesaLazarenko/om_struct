@@ -371,6 +371,43 @@ class Partner(models.Model):
 }
 
 #[test]
+fn who_declares_a_model_that_is_declared_again() {
+    let sources = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "
+class Order(models.Model):
+    _name = 'order'
+",
+        )
+        .module(
+            "again",
+            &["order"],
+            "
+class Order(models.Model):
+    _name = 'order'
+",
+        )
+        .module(
+            "heir",
+            &["again"],
+            "
+from odoo.addons.again.models import Order
+
+class Heir(Order):
+    _name = 'order'
+",
+        );
+    for (module, expected) in [("order", "order"), ("again", "again"), ("heir", "heir")] {
+        let view = sources.view(module);
+        let declared = model(&view, "order").declared_by();
+        let names: Vec<_> = declared.map(|module| module.name()).collect();
+        assert_eq!(names, [expected]);
+    }
+}
+
+#[test]
 fn a_class_reaches_what_was_loaded_before_it() {
     let view = Sources::new("18.0")
         .module(

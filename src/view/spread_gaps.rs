@@ -70,6 +70,7 @@ pub(super) fn spread(
     }
     add_extended_classes(data, modules, registry);
     add_missing_delegations(registry);
+    remove_repeats(registry);
     pass_to_heirs(registry);
     limited
 }
@@ -118,6 +119,19 @@ fn add_missing_delegations(registry: &mut Registry) {
             parent: parent.clone(),
         });
         model.gaps.extend(gaps);
+    }
+}
+
+/// Parts of one model may have the same reason.
+fn remove_repeats(registry: &mut Registry) {
+    for model in &mut registry.models {
+        let mut found: Vec<Gap> = Vec::new();
+        for gap in model.gaps.drain(..) {
+            if !found.contains(&gap) {
+                found.push(gap);
+            }
+        }
+        model.gaps = found;
     }
 }
 

@@ -308,6 +308,87 @@ class Alone(models.Model):
 }
 
 #[test]
+fn an_import_from_a_forgotten_dependency_does_not_declare_a_model() {
+    let view = Sources::new("18.0")
+        .module("order", &["base"], ORDER)
+        .module(
+            "extension",
+            &["base"],
+            "
+from odoo.addons.order.models import Order
+
+class Extension(Order):
+    _inherit = 'order'
+",
+        )
+        .view("extension");
+    let order = model(&view, "order");
+    assert_eq!(order.declared_by().count(), 0);
+    let gaps: Vec<_> = order.gaps().iter().map(Gap::kind).collect();
+    assert_eq!(gaps, ["MissingParent"]);
+}
+
+#[test]
+fn a_reason_that_two_parts_of_a_model_share_is_given_once() {
+    let part = "
+from outside import Mixin
+
+class Partner(Mixin, models.Model):
+    _inherit = 'res.partner'
+";
+    let view = Sources::new("18.0")
+        .module("order", &["base"], "")
+        .file("addons/order/__init__.py", "from . import first, second\n")
+        .file(
+            "addons/order/first.py",
+            &format!("from odoo import models\n{part}{part}"),
+        )
+        .file("addons/order/second.py", "")
+        .view("order");
+    let gaps = model(&view, "res.partner").gaps();
+    let kinds: Vec<_> = gaps.iter().map(Gap::kind).collect();
+    assert_eq!(kinds, ["UnresolvedBase"]);
+}
+
+#[test]
+fn the_parent_that_gives_a_field_is_the_one_that_may_give_it() {
+    let view = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "
+class First(models.Model):
+    _name = 'first'
+    made = make()
+
+class Second(models.Model):
+    _name = 'second'
+    made = make()
+
+class Heir(models.Model):
+    _name = 'heir'
+    _inherits = {'first': 'first_id', 'second': 'second_id'}
+
+    first_id = fields.Many2one('first', required=True)
+    second_id = fields.Many2one('second', required=True)
+",
+        )
+        .view("order");
+    let Lookup::Unknown(gaps) = model(&view, "heir").field("made") else {
+        panic!("the field is certain");
+    };
+    let names: Vec<_> = gaps.iter().map(ToString::to_string).collect();
+    assert!(
+        names.iter().any(|name| name.contains("Second")),
+        "{names:?}"
+    );
+    assert!(
+        !names.iter().any(|name| name.contains("First")),
+        "{names:?}"
+    );
+}
+
+#[test]
 fn bases_without_a_common_order() {
     let view = Sources::new("18.0")
         .module(

@@ -143,7 +143,7 @@ def test_silence_when_unknown(checker: Checker, sources: Sources) -> None:
     sources.file(
         "odoo/addons/extra/__manifest__.py", "{'depends': ['sale', 'module_that_is_missing']}"
     )
-    assert checker.run() == FOUND[3:]
+    assert checker.run() == FOUND[3:4]
 
 
 def test_cache(checker: Checker, sources: Sources) -> None:

@@ -557,3 +557,28 @@ class Replacement(models.Model):
     assert_eq!(argument(order, "state", "selection"), "[('new', 'New')]");
     assert_eq!(argument(order, "state", "ondelete"), "-");
 }
+
+#[test]
+fn a_comodel_is_a_name() {
+    let view = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "
+class Order(models.Model):
+    _name = 'order'
+
+    known = fields.Many2one('res.partner')
+    computed = fields.Many2one(comodel())
+    wrong = fields.Many2one(comodel_name=False)
+",
+        )
+        .view("order");
+    let comodel = |name| {
+        let field = model(&view, "order").field(name).found().unwrap();
+        field.comodel().map(|comodel| comodel.to_string())
+    };
+    assert_eq!(comodel("known").as_deref(), Some("'res.partner'"));
+    assert!(comodel("computed").is_some());
+    assert_eq!(comodel("wrong"), None);
+}

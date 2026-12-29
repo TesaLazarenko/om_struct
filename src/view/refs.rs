@@ -10,7 +10,6 @@ use crate::gap::Gap;
 use crate::lookup::Lookup;
 use crate::member::{Binding, FieldFacts, MemberContent, MethodFacts};
 use crate::member_table::Key;
-use crate::model_name::ModelName;
 use crate::rules::Version;
 use crate::signature::Signature;
 use crate::snapshot::{Definition, DefinitionRef, MemberDefinitionRef, ModuleRef};
@@ -68,26 +67,22 @@ impl<'v> ModelRef<'v> {
         self.model.kind
     }
 
-    /// The modules that declare the model rather than extend it. Empty when no visible module
-    /// does, mostly because of a forgotten `depends`; then [`Self::gaps`] has
+    /// The module whose class declares the model rather than extends it, the last one when there
+    /// are several. Empty when no visible module does, mostly because of a forgotten `depends`; then [`Self::gaps`] has
     /// [`Gap::MissingParent`].
     pub fn declared_by(&self) -> impl Iterator<Item = ModuleRef<'v>> + use<'v> {
-        let snapshot = &self.view.snapshot;
-        let name = &self.model.name;
-        let own = self
+        let registry = &self.view.registry;
+        let itself = registry.positions.get(&self.model.name);
+        let last = self
             .model
-            .linearization(&self.view.registry.classes)
+            .steps
+            .iter()
             .rev()
-            .filter(
-                move |class| matches!(&class.model, ModelName::Literal(model) if model == name),
-            );
-        let mut is_known = false;
-        let declaring = own.filter(move |class| {
-            let extends = class.extends_itself().unwrap_or(is_known);
-            is_known = true;
-            !extends
-        });
-        declaring.filter_map(|class| DefinitionRef::new(snapshot, class).module())
+            .find(move |step| itself.is_some_and(|itself| !step.parents.contains(itself)));
+        let class = last.and_then(|step| registry.classes.get(step.class as usize));
+        let module =
+            class.and_then(|class| DefinitionRef::new(&self.view.snapshot, class).module());
+        module.into_iter()
     }
 
     /// The classes of the model in the order in which Python looks attributes up: extensions,
@@ -203,7 +198,7 @@ impl<'v> ModelRef<'v> {
             .definitions(name)
             .find(MemberDefinitionRef::is_computed);
         own.or_else(|| {
-            let mut parents = self.parents(passed)?.into_iter();
+            let mut parents = self.parents(passed)?.into_iter().rev();
             parents.find_map(|(_, parent)| parent.computed_member(name, passed))
         })
     }

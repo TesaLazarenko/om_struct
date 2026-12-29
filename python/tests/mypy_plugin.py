@@ -63,14 +63,13 @@ def check_path(view: View, model_name: str, path: str) -> str | None:
 
 
 def what_is_missing(model: Model, name: str) -> str | None:
-    if model.lookup(name).status is Status.ABSENT:
-        # A mixin may count on the fields of the models that inherit it.
-        is_mixin = model.kind is ModelKind.ABSTRACT
-        return None if is_mixin else f"{model.name} has no field {name}"
-    member = model.member(name)
-    if member is None or member.definitions[0].is_computed:
+    if model.lookup_field(name).status is not Status.ABSENT:
         return None
-    return f"{name} of {model.name} is not a field"
+    if model.lookup(name).status is Status.FOUND:
+        return f"{name} of {model.name} is not a field"
+    # A mixin may count on the fields of the models that inherit it.
+    is_mixin = model.kind is ModelKind.ABSTRACT
+    return None if is_mixin else f"{model.name} has no field {name}"
 
 
 def module_of(dotted: str) -> str | None:

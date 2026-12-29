@@ -87,7 +87,7 @@ Project → Snapshot → View → Model → Field, Method, Attribute
 | `Snapshot` | усі модулі в одну мить | `view(модуль)`, `view_all()`, `modules`, `module_of(шлях)`, `definition_of(назва)`, `problems`, `has_changed_files()` |
 | `View` | що бачить один модуль | `model(назва)`, `lookup(назва)`, `models`, `modules`, `gaps`, `fingerprint()` |
 | `Module` | модуль | `name`, `path`, `depends`, `auto_install`, `definitions`, `unavailability` |
-| `Model` | модель, якою її бачить погляд | `field(назва)`, `method(назва)`, `member(назва)`, `lookup(назва)`, `fields`, `methods`, `linearization`, `declared_by`, `kind`, `inherits`, `gaps` |
+| `Model` | модель, якою її бачить погляд | `field(назва)`, `method(назва)`, `member(назва)`, `lookup(назва)`, `lookup_field(назва)`, `lookup_method(назва)`, `fields`, `methods`, `linearization`, `declared_by`, `kind`, `inherits`, `gaps` |
 | `Field` | поле після злиття всіх визначень | `kind`, `comodel`, `argument(назва)`, `arguments`, `definitions`, `delegation`, `related_field` |
 | `Method` | метод з усіма перевизначеннями | `signature`, `binding`, `definitions` |
 | `Attribute` | атрибут, який не є ні полем, ні методом | `name`, `definitions` |
@@ -165,14 +165,13 @@ def check_path(view: View, model_name: str, path: str) -> str | None:
 
 
 def what_is_missing(model: Model, name: str) -> str | None:
-    if model.lookup(name).status is Status.ABSENT:
-        # Домішка може розраховувати на поля моделей, які її успадкують.
-        is_mixin = model.kind is ModelKind.ABSTRACT
-        return None if is_mixin else f"{model.name} has no field {name}"
-    member = model.member(name)
-    if member is None or member.definitions[0].is_computed:
+    if model.lookup_field(name).status is not Status.ABSENT:
         return None
-    return f"{name} of {model.name} is not a field"
+    if model.lookup(name).status is Status.FOUND:
+        return f"{name} of {model.name} is not a field"
+    # Домішка може розраховувати на поля моделей, які її успадкують.
+    is_mixin = model.kind is ModelKind.ABSTRACT
+    return None if is_mixin else f"{model.name} has no field {name}"
 ```
 
 Повний пробний плагін mypy лежить у [tests/mypy_plugin.py](tests/mypy_plugin.py).

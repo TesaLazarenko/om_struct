@@ -325,6 +325,35 @@ class Order(Mixin, models.Model):
     assert order.lookup("write").gaps == []
 
 
+def test_lookup_of_fields_and_methods(sources: Sources) -> None:
+    models = """
+from odoo import fields, models
+
+class Order(models.Model):
+    _name = "order"
+    _other = 1
+
+    size = fields.Char()
+
+    made = make()
+
+    def confirm(self):
+        pass
+"""
+    sources.module("order", ["base"], models)
+    order = sources.project().snapshot().view("order").model("order")
+    assert order is not None
+    assert order.lookup("made").status is Status.FOUND
+    made = order.lookup_field("made")
+    assert made.status is Status.UNKNOWN
+    assert [gap.kind for gap in made.gaps] == ["ComputedMember"]
+    assert order.lookup_method("made").status is Status.UNKNOWN
+    assert order.lookup_field("confirm").status is Status.ABSENT
+    assert order.lookup_method("confirm").status is Status.FOUND
+    assert order.lookup_field("size").status is Status.FOUND
+    assert order.lookup_method("_other").status is Status.ABSENT
+
+
 def test_equality(project: Project) -> None:
     snapshot = project.snapshot()
     view = snapshot.view("extra")

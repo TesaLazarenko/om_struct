@@ -170,8 +170,8 @@ Everything that the core reproduces.
   applies; `base` is implicitly at the end.
 - Plain classes of Python (mixins without a model) are read from addons and the sources of Odoo. Built-in ones, such as
   `object`, are known. A class from a pip package gives `UnresolvedBase`.
-- Base classes of the ORM are `BaseModel`, `Model`, `AbstractModel`, `TransientModel` and, in 20.0, `CachedModel`. A
-  small table in `rules` tells where they are, and their members are read by the usual parser.
+- Base classes of the ORM are `BaseModel`, `Model`, `AbstractModel`, `TransientModel` and, in 20.0, `CachedModel`. The
+  usual parser finds and reads them; `rules` only tells where the base classes of models and fields are.
 
 ### 5.4. Fields that are not in the code of a model
 
@@ -196,7 +196,8 @@ Everything that the core reproduces.
   are built: `PatchedRegistry`. Functions `_check…` only check, so they do not count. `fields.Serialized = Serialized`
   adds a class of fields, which is known under this name from then on.
 - An attribute whose value comes from code (`made = make()`) may be a field as well. `member()` finds it, while
-  `field()` and `method()` answer `ComputedMember`.
+  `field()` and `method()` answer `ComputedMember`. When a parent in `_inherits` has such an attribute, `member()`
+  answers so too.
 
 **Names.** Every name in `__slots__` is an attribute of the class. `__name` in the body of a class becomes
 `_Class__name`, as in Python; in `setattr` a name stays as it is.
@@ -265,7 +266,7 @@ apply:
 | `DynamicModel` | code computes `_name`, `_inherit` or `_inherits` | only `_name`: a question about a model that is not found; only `_inherit` or `_inherits`: this model and its heirs; `_name` together with `_inherit`: all in the view |
 | `UnresolvedBase` | a base class of Python comes from nowhere known | this model and its heirs |
 | `RuntimeMembers` | code with a computed name adds to the class | this model and its heirs |
-| `ComputedMember` | code gives the value of an attribute | only `field()` and `method()` about this name |
+| `ComputedMember` | code gives the value of an attribute | `field()` and `method()` about this name; `member()` when a parent in `_inherits` has the attribute |
 | `PatchedRegistry` | a module changes how models are built | all in views that have this module |
 | `MissingParent` | `_inherit` or `_inherits` names a model that the view does not have | this model and its heirs |
 | `InheritanceConflict` | a cycle or no C3 order | this model and its heirs |
@@ -338,8 +339,8 @@ first definition.
 | `Gap`, `Problem` | variants with data; `kind()`, `module()`, `path()`, `line()`, the text through `Display` |
 
 The names in Python are the same; methods without arguments are mostly properties there. Instead of `Lookup::Found(…)`
-the methods `model`, `field`, `method` and `member` return an object or `None`, and `lookup(name)` gives the three
-answers.
+the methods `model`, `field`, `method` and `member` return an object or `None`, and the three answers come from
+`lookup(name)` about any member, `lookup_field(name)` and `lookup_method(name)`.
 
 **Ownership.** `Snapshot` and `View` are cheap to clone and may be used from several threads; a `View` holds its
 snapshot. Types with `Ref` in the name are references into them. `detach()` gives a `Definition` that owns its snapshot,

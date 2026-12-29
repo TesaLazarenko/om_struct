@@ -3,7 +3,7 @@
 
 //! Models and their members as one module sees them.
 
-use om_struct::{FieldRef, MemberDefinitionRef, MemberRef, MethodRef, ModelRef, Name, Value};
+use om_struct::{FieldRef, MemberDefinitionRef, MemberRef, MethodRef, ModelRef, Name};
 use pyo3::IntoPyObjectExt;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -171,7 +171,7 @@ impl Model {
         Ok(self.get()?.kind().into())
     }
 
-    /// The modules that declare the model rather than extend it.
+    /// The module whose class declares the model rather than extends it.
     #[getter]
     fn declared_by(&self) -> PyResult<Vec<Module>> {
         let modules = self.get()?.declared_by();
@@ -231,6 +231,16 @@ impl Model {
     /// Whether anything stands under this name.
     fn lookup(&self, python: Python<'_>, name: &str) -> PyResult<Lookup> {
         Lookup::new(python, self.get()?.member(name))
+    }
+
+    /// Whether a field has this name, own or delegated.
+    fn lookup_field(&self, python: Python<'_>, name: &str) -> PyResult<Lookup> {
+        Lookup::new(python, self.get()?.field(name))
+    }
+
+    /// Whether a method has this name.
+    fn lookup_method(&self, python: Python<'_>, name: &str) -> PyResult<Lookup> {
+        Lookup::new(python, self.get()?.method(name))
     }
 
     /// All fields by name, delegated ones included.
@@ -341,7 +351,6 @@ impl Field {
     #[getter]
     fn comodel<'py>(&self, python: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
         let comodel = self.get()?.comodel();
-        let comodel = comodel.filter(|value| matches!(value, Value::Str(_) | Value::Computed(_)));
         comodel.map(|value| to_python(python, &value)).transpose()
     }
 

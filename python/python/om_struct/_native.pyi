@@ -365,8 +365,9 @@ class Model:
     def kind(self) -> ModelKind: ...
     @property
     def declared_by(self) -> list[Module]:
-        """The modules that declare the model rather than extend it. Empty when no visible module
-        does, mostly because of a forgotten `depends`; `gaps` has a `MissingParent` then."""
+        """The module whose class declares the model rather than extends it, the last one when there
+        are several. Empty when no visible module does, mostly because of a forgotten `depends`;
+        `gaps` has a `MissingParent` then."""
 
     @property
     def linearization(self) -> list[Definition]:
@@ -392,6 +393,12 @@ class Model:
 
     def lookup(self, name: str) -> Lookup:
         """Whether anything stands under this name."""
+
+    def lookup_field(self, name: str) -> Lookup:
+        """Whether a field has this name, own or delegated."""
+
+    def lookup_method(self, name: str) -> Lookup:
+        """Whether a method has this name."""
 
     @property
     def fields(self) -> list[Field]:
@@ -440,8 +447,8 @@ class Field:
     @property
     def comodel(self) -> str | Computed | None:
         """`comodel_name`, the model that a relational field leads to; `Computed` when code or a
-        path in `related` that is not found decides it. `None` when no visible module passes it,
-        see `has_unpack` and `Model.gaps`. Look at `kind` too: a few fields of other kinds pass a
+        path in `related` that is not found decides it. `None` when no visible module passes it, see
+        `has_unpack` and `Model.gaps`, or when what it passes is not a name. Look at `kind` too: a few fields of other kinds pass a
         `comodel_name` that Odoo ignores."""
 
     @property
@@ -654,8 +661,8 @@ class Gap:
     @property
     def kind(self) -> str:
         """`UnavailableModule`, `UnreadableFile`, `DynamicModel`, `UnresolvedBase`,
-        `RuntimeMembers`, `PatchedRegistry`, `MissingParent`, `InheritanceConflict`,
-        `AbstractModelField` or `DatabaseName`."""
+        `RuntimeMembers`, `PatchedRegistry`, `ComputedMember`, `MissingParent`,
+        `InheritanceConflict`, `AbstractModelField` or `DatabaseName`."""
 
     @property
     def module(self) -> str | None:

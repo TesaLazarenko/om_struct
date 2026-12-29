@@ -61,11 +61,12 @@ impl<'v> FieldRef<'v> {
     }
 
     /// The model that a relational field leads to: `comodel_name` after merging. `None` where
-    /// nobody passes it, see [`Self::has_unpack`]. A few fields of other kinds pass a name that
+    /// nobody passes it, see [`Self::has_unpack`], and for what is not a name, such as `False`. A few fields of other kinds pass a name that
     /// Odoo ignores.
     #[must_use]
     pub fn comodel(&self) -> Option<Value> {
-        self.argument("comodel_name")
+        let comodel = self.argument("comodel_name");
+        comodel.filter(|value| matches!(value, Value::Str(_) | Value::Computed(_)))
     }
 
     /// Whether some definition passes `*args` or `**kwargs` or uses a class of fields with its own
