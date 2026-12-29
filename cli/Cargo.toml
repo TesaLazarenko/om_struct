@@ -1,0 +1,28 @@
+[package]
+name = "om_struct_cli"
+description = "Command line tool that answers what Odoo models consist of"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+doctest = false
+
+[[bin]]
+name = "om-struct"
+path = "src/main.rs"
+
+[dependencies]
+om_struct = { path = ".." }
+ruff_python_ast.workspace = true
+ruff_python_parser.workspace = true
+ruff_text_size.workspace = true
+toml = { version = "1.2.3", default-features = false, features = ["parse", "std"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
