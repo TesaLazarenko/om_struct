@@ -30,7 +30,7 @@ pub(super) type Layer<'a, 'v> = BTreeMap<&'a str, Option<Kind<'v>>>;
 /// The variables around an expression.
 pub(super) struct Scope<'a, 'v> {
     view: &'v View,
-    subject: Subject<'v>,
+    subject: Option<Subject<'v>>,
     pub(super) layers: Vec<Layer<'a, 'v>>,
     imported: BTreeSet<&'a str>,
 }
@@ -56,7 +56,7 @@ impl Kind<'_> {
 }
 
 impl<'a, 'v> Scope<'a, 'v> {
-    pub(super) fn new(view: &'v View, subject: Subject<'v>) -> Self {
+    pub(super) fn new(view: &'v View, subject: Option<Subject<'v>>) -> Self {
         Self {
             view,
             subject,
@@ -65,11 +65,12 @@ impl<'a, 'v> Scope<'a, 'v> {
         }
     }
 
-    pub(super) fn own_records(&self) -> Kind<'v> {
-        Kind::Records {
-            model: self.subject.model,
+    pub(super) fn own_records(&self) -> Option<Kind<'v>> {
+        let model = self.subject?.model;
+        Some(Kind::Records {
+            model,
             is_self: true,
-        }
+        })
     }
 
     /// Adds the variables of a function. A variable has a model only when all its assignments
@@ -160,9 +161,10 @@ impl<'a, 'v> Scope<'a, 'v> {
     pub(super) fn kind(&self, expression: &Expr) -> Option<Kind<'v>> {
         match expression {
             Expr::Name(name) => self.variable(&name.id),
-            Expr::Attribute(attribute) => {
-                self.attribute(self.kind(&attribute.value)?, &attribute.attr)
-            }
+            Expr::Attribute(attribute) => match self.kind(&attribute.value) {
+                Some(owner) => self.attribute(owner, &attribute.attr),
+                None => (attribute.attr.as_str() == "env").then_some(Kind::Environment),
+            },
             Expr::Subscript(subscript) => {
                 let key = string(&subscript.slice);
                 match (self.kind(&subscript.value)?, key) {
@@ -194,6 +196,17 @@ impl<'a, 'v> Scope<'a, 'v> {
         }
     }
 
+    /// Whether `env` is surely of this Odoo. The owner of another one may be a connection to a
+    /// server, which has its own models.
+    pub(super) fn is_own_environment(&self, environment: &Expr) -> bool {
+        let Expr::Attribute(attribute) = environment else {
+            return true;
+        };
+        let owner = attribute.value.as_name_expr();
+        owner.is_some_and(|owner| matches!(&*owner.id, "self" | "cls" | "request"))
+            || self.kind(&attribute.value).is_some()
+    }
+
     fn model(&self, name: &str) -> Option<Kind<'v>> {
         let model = self.view.model(name).found()?;
         Some(Kind::Records {
@@ -203,7 +216,7 @@ impl<'a, 'v> Scope<'a, 'v> {
     }
 
     /// The records at the end of a path of fields.
-    fn related(&self, model: ModelRef<'v>, path: &str) -> Option<Kind<'v>> {
+    pub(super) fn related(&self, model: ModelRef<'v>, path: &str) -> Option<Kind<'v>> {
         let Walk::Field(steps) = walk(self.view, model, path) else {
             return None;
         };
@@ -234,7 +247,10 @@ impl<'a, 'v> Scope<'a, 'v> {
             Expr::Name(name) if name.id == "super" => {
                 let is_own = match arguments.args.first() {
                     None => true,
-                    Some(Expr::Name(class)) => class.id == *self.subject.class.class_name(),
+                    Some(Expr::Name(class)) => {
+                        let own = self.subject.map(|subject| subject.class.class_name());
+                        own.is_some_and(|own| class.id == *own)
+                    }
                     Some(_) => false,
                 };
                 return is_own.then_some(Kind::Super);
@@ -244,7 +260,7 @@ impl<'a, 'v> Scope<'a, 'v> {
         };
         let owner = self.kind(&method.value)?;
         match (owner, &*method.attr) {
-            (Kind::Super, name) if gives_same_model(name) => Some(self.own_records()),
+            (Kind::Super, name) if gives_same_model(name) => self.own_records(),
             (Kind::Records { .. }, name) if gives_same_model(name) => Some(owner),
             (Kind::Records { model, .. }, "mapped") => {
                 self.related(model, string(arguments.args.first()?)?)

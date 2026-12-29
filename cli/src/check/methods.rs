@@ -3,9 +3,7 @@
 
 //! Decorators of methods and overrides that do not fit what they override.
 
-use om_struct::{
-    Binding, Decorator, Lookup, MemberContent, MemberDefinitionRef, MethodFacts, Value,
-};
+use om_struct::{Binding, Decorator, MemberContent, MemberDefinitionRef, MethodFacts, Value};
 
 use super::signature::misfit;
 use super::{Check, Subject, may_have_more};
@@ -56,7 +54,9 @@ impl<'v> Check<'v> {
             } else if may_have_more(&subject.model) {
                 None
             } else {
+                let first = value.split('.').next().unwrap_or(value);
                 self.broken_path(subject.model, value)
+                    .filter(|_| !self.seen.heirs_have(&subject.model, first))
             };
             if let Some(problem) = problem {
                 let value = Value::Str(value.into());
@@ -89,16 +89,5 @@ impl<'v> Check<'v> {
             );
             self.report(place.path(), place.line(), text);
         }
-    }
-
-    /// Whether the model surely has no field with this name; other members count as a mistake.
-    pub(super) fn missing_field(
-        &self,
-        model: &om_struct::ModelRef<'v>,
-        name: &str,
-    ) -> Option<String> {
-        matches!(model.field(name), Lookup::Absent)
-            .then(|| self.broken_path(*model, name))
-            .flatten()
     }
 }

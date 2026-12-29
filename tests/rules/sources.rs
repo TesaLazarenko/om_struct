@@ -82,6 +82,15 @@ class Many2one(Field):
 
     def __init__(self, comodel_name=None, string=None, **kwargs):
         pass
+
+class One2many(Field):
+    type = 'one2many'
+
+    def __init__(self, comodel_name=None, inverse_name=None, string=None, **kwargs):
+        pass
+
+class Many2oneReference(Integer):
+    type = 'many2one_reference'
 ";
 const BASE: &str = "
 from odoo import fields, models
@@ -141,7 +150,7 @@ impl Sources {
                 )
                 .file(
                     "odoo/odoo/fields/__init__.py",
-                    "from odoo.orm.fields import Char, Datetime, Field, Html, Id, Integer, Many2one, Monetary, Selection\n",
+                    "from odoo.orm.fields import Char, Datetime, Field, Html, Id, Integer, Many2one, Many2oneReference, Monetary, One2many, Selection\n",
                 )
         };
         sources

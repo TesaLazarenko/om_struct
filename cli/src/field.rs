@@ -14,7 +14,7 @@ use crate::listing::{
 };
 use crate::model::incomplete;
 use crate::path::{Walk, comodel, is_relational, walk};
-use crate::perspective::{Perspective, cannot_tell};
+use crate::perspective::Perspective;
 
 /// Flags that a field has when nobody sets them.
 const USUAL: [(&str, bool); 5] = [
@@ -183,8 +183,7 @@ fn absent(seen: &Perspective<'_>, model: &ModelRef<'_>, name: &str) -> String {
             let place = place.map_or_else(String::new, |step| lines_of(seen, &step));
             format!("{model_name}.{name} is an attribute, not a field  {place}\n")
         }
-        Lookup::Unknown(gaps) => cannot_tell(&format!("{model_name}.{name}"), &gaps),
-        Lookup::Absent => seen.missing_member(model, name),
+        Lookup::Unknown(_) | Lookup::Absent => seen.missing_member(model, name),
     }
 }
 

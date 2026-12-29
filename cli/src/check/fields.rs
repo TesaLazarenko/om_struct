@@ -8,7 +8,9 @@ use om_struct::{FieldFacts, Lookup, MemberContent, MemberDefinitionRef, Value};
 use super::{Check, Subject, may_have_more};
 
 /// Parameters that name a method of the model.
-const METHODS: [&str; 4] = ["compute", "inverse", "search", "group_expand"];
+const METHODS: [&str; 5] = ["compute", "inverse", "search", "group_expand", "selection"];
+/// Parameters that name a field of the model or a path of them.
+const FIELDS: [&str; 4] = ["related", "currency_field", "model_field", "definition"];
 
 impl<'v> Check<'v> {
     pub(super) fn fields(&self, subject: &Subject<'v>) {
@@ -48,12 +50,20 @@ impl<'v> Check<'v> {
         if may_have_more(&subject.model) {
             return;
         }
-        if let Some(path) = argument("related").and_then(Value::as_str) {
-            report("related", self.broken_path(subject.model, path));
+        let is_of_heir = |path: &str| {
+            let first = path.split('.').next().unwrap_or(path);
+            self.seen.heirs_have(&subject.model, first)
+        };
+        for parameter in FIELDS {
+            if let Some(path) = argument(parameter).and_then(Value::as_str) {
+                let problem = self.broken_path(subject.model, path);
+                report(parameter, problem.filter(|_| !is_of_heir(path)));
+            }
         }
         for parameter in METHODS {
             if let Some(method) = argument(parameter).and_then(Value::as_str) {
-                report(parameter, self.missing_member(&subject.model, method));
+                let problem = self.missing_member(&subject.model, method);
+                report(parameter, problem.filter(|_| !is_of_heir(method)));
             }
         }
     }

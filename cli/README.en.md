@@ -77,7 +77,7 @@ Name a model to get a list, or a field or a method to get everything about it.
 
 | Option | What it does |
 |---|---|
-| `-m MODULE` | answers as this module sees the model: only the module and its dependencies. Without it that is the module of the current directory, or all modules when the directory is not in one |
+| `-m MODULE` | the name of a module or the path of its directory; answers as this module sees the model: only the module and its dependencies. Without it that is the module of the current directory, or all modules when the directory is not in one |
 | `--from MODULE` | only what is written in this module |
 | `--code` | adds the code of the named fields and methods |
 | `--unchecked` | in `check`: shows also the other places that could not be checked |
@@ -118,23 +118,25 @@ addons/my_module/models/sale.py:38  .rounding: uom.uom has no rounding; similar:
 check by hand, the model is not evident and nothing in sight has the name:
 addons/my_module/models/zone.py:21  user.groups_id; similar: group_id, group_ids
 not checked, the model is not evident but the name exists elsewhere: 2, listed by om-struct check my_module --unchecked
-never checked: names of arguments in overrides, views and data files
+never checked: tests, names of arguments in overrides, views and data files
 ```
 
-- **Problems** are names that really do not exist: in arguments of fields, decorators, code of methods, simple domains,
-  keys of `create` and `write`, and in `_order`, `_rec_name` and `_inherits`. Overrides that do not take the arguments of
-  the previous method and wrong calls of `super()` are here too. If another module adds the name, the answer says which.
+- **Problems** are names that really do not exist: in arguments of fields, decorators, code of methods, controllers and
+  functions, in domains, lists of fields and keys of `create` and `write` that are written right in the call, and in
+  `_order`, `_rec_name` and `_inherits`. Overrides that do not take the arguments of the previous method and wrong calls
+  of `super()` are here too. If another module adds the name, the answer says which.
 - **To check by hand** are places where the code does not show the model, for example when `user` is a parameter of a
   method, and nothing has such a name. Often these are objects of third-party libraries, but names from an old version of
-  Odoo hide here too. They do not change the exit code.
+  Odoo hide here too. They do not change the exit code. In controllers and functions outside of models such places are
+  not shown.
 - If a dependency is missing or a file could not be parsed, there is `not fully checked` with the reason instead of
   "0 problems".
 
 When a method itself asks whether a name exists or a module is installed (`hasattr`, `'x' in self._fields`,
 `_get('stock').state`), `check` trusts it.
 
-"0 problems" does not mean that the module is right: `check` does not replace tests. In Odoo 17-20 itself it finds from 94
-to 134 problems per version. Mostly that is code that relies on a module outside of `depends`, and real mistakes.
+"0 problems" does not mean that the module is right: `check` does not replace tests. In Odoo 17-20 itself it finds from 97
+to 133 problems per version. Mostly that is code that relies on a module outside of `depends`, and real mistakes.
 
 ## For AI agents
 
@@ -154,7 +156,7 @@ fast with the program, and a stronger one (Sonnet) about as fast as without it. 
 
 ## What the program does not do
 
-- It does not read XML, JavaScript, access rights and data files.
+- It does not read XML, JavaScript, access rights, data files and tests of modules.
 - It does not know which modules a database has installed.
 - It does not check types: that is the work of mypy.
 - It does not work on Windows; there are no ready files for macOS, and it was not checked there.

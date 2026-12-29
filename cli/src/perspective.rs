@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use om_struct::{
-    DefinitionRef, Extent, Gap, Lookup, ModelName, ModelRef, ModuleRef, Snapshot, View,
+    DefinitionRef, Extent, Gap, Lookup, ModelName, ModelRef, ModuleRef, Problem, Snapshot, View,
 };
 
 use crate::Mistake;
@@ -30,6 +30,17 @@ pub(crate) struct Sources<'s> {
     of_framework: OnceCell<BTreeSet<String>>,
 }
 
+/// The module in this directory, when the word is not a module but a path to one.
+pub(crate) fn module_at(snapshot: &Snapshot, current: &Path, word: &str) -> Option<String> {
+    let folder = current.join(word);
+    if snapshot.module(word).is_some() || !folder.is_dir() {
+        return None;
+    }
+    let module = snapshot.module_of(&folder)?;
+    let is_same = folder.canonicalize().ok()? == module.path().canonicalize().ok()?;
+    is_same.then(|| module.name().to_owned())
+}
+
 /// The models as one module or all modules see them.
 pub(crate) struct Perspective<'s> {
     sources: Rc<Sources<'s>>,
@@ -39,6 +50,8 @@ pub(crate) struct Perspective<'s> {
     pub(crate) option: String,
     visible: BTreeSet<String>,
     names: OnceCell<BTreeSet<String>>,
+    /// The models that inherit each model under another name.
+    heirs: OnceCell<BTreeMap<String, BTreeSet<String>>>,
     /// Python classes of the ORM that every model has.
     of_every_model: BTreeSet<String>,
 }
@@ -113,10 +126,27 @@ impl<'s> Sources<'s> {
     pub(crate) fn module(&self, name: &str) -> Result<ModuleRef<'s>, Mistake> {
         self.snapshot.module(name).ok_or_else(|| {
             let names = self.snapshot.modules().map(|module| module.name());
-            Mistake(with_similar(
-                &format!("no module {name}"),
-                &similar(name, names),
-            ))
+            Mistake(match self.trouble_with(name) {
+                Some(trouble) => format!("no module {name}: {trouble}"),
+                None => with_similar(&format!("no module {name}"), &similar(name, names)),
+            })
+        })
+    }
+
+    /// Why a module that is on the disk is not there.
+    fn trouble_with(&self, name: &str) -> Option<String> {
+        let mut problems = self.snapshot.problems().into_iter();
+        problems.find_map(|problem| match &problem {
+            Problem::NoModules { path }
+                if path.join("__manifest__.py").is_file()
+                    && path.file_name().is_some_and(|folder| folder == name) =>
+            {
+                Some(format!(
+                    "{} is the module itself, but addons must name the directory that holds it",
+                    self.path(path)
+                ))
+            }
+            _ => (problem.module() == Some(name)).then(|| problem.to_string()),
         })
     }
 
@@ -173,7 +203,10 @@ impl<'s> Perspective<'s> {
         if let Some(from) = &request.from
             && !seen.sees(from)
         {
-            return Err(Mistake(format!("{from} is not visible, {}", seen.title())));
+            return Err(Mistake(format!(
+                "{from} is not visible, {}; add -m {from}",
+                seen.title()
+            )));
         }
         Ok(seen)
     }
@@ -200,6 +233,7 @@ impl<'s> Perspective<'s> {
         Ok(Self {
             of_every_model,
             names: OnceCell::new(),
+            heirs: OnceCell::new(),
             visible: visible.collect(),
             module: module.map(ToOwned::to_owned),
             option: String::new(),
@@ -221,10 +255,14 @@ impl<'s> Perspective<'s> {
         let mut asked: BTreeSet<&str> = modules.clone();
         let mut has_unknown = false;
         for name in strange {
-            match writers.get(*name) {
-                Some(adders) => asked.extend(adders.iter().map(String::as_str)),
-                None => has_unknown = true,
+            if let Some(adders) = writers.get(*name) {
+                asked.extend(adders.iter().map(String::as_str));
+                continue;
             }
+            let model = self.sources.everything().model(name).found();
+            has_unknown |= model.is_none();
+            let classes = model.iter().flat_map(ModelRef::linearization);
+            asked.extend(classes.filter_map(|class| Some(class.module()?.name())));
         }
         let out_of_sight = asked.into_iter().filter(|module| !self.sees(module));
         let closures = out_of_sight.flat_map(|module| self.sources.closure(module));
@@ -252,6 +290,34 @@ impl<'s> Perspective<'s> {
                 .any(|module| optional.modules.contains(module.name())),
             None => optional.has_unknown,
         }
+    }
+
+    /// Whether a visible model that inherits this one under another name has the member.
+    pub(crate) fn heirs_have(&self, model: &ModelRef<'_>, name: &str) -> bool {
+        let heirs = self.heirs().get(model.name());
+        heirs.into_iter().flatten().any(|heir| {
+            let heir = self.view.model(heir).found();
+            heir.is_some_and(|heir| heir.member(name).found().is_some())
+        })
+    }
+
+    fn heirs(&self) -> &BTreeMap<String, BTreeSet<String>> {
+        self.heirs.get_or_init(|| {
+            let mut found: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+            for model in self.view.models() {
+                let parents = model
+                    .linearization()
+                    .filter_map(|class| match class.model() {
+                        ModelName::Literal(parent) => Some(parent.to_string()),
+                        _ => None,
+                    });
+                for parent in parents.filter(|parent| *parent != *model.name()) {
+                    let heirs = found.entry(parent).or_default();
+                    heirs.insert(model.name().to_owned());
+                }
+            }
+            found
+        })
     }
 
     /// What is known about a name when its model is not.
@@ -312,7 +378,10 @@ impl<'s> Perspective<'s> {
                 let title = format!("no model {name}, {}", self.title());
                 Err(format!("{title}\n{}", self.hint_for_model(name).lines()))
             }
-            Lookup::Unknown(gaps) => Err(cannot_tell(name, &gaps)),
+            Lookup::Unknown(gaps) => {
+                let hint = self.hint_for_model(name);
+                Err(self.cannot_tell(&format!("no sources have model {name}"), &hint, &gaps))
+            }
         }
     }
 
@@ -320,13 +389,28 @@ impl<'s> Perspective<'s> {
     pub(crate) fn missing_member(&self, model: &ModelRef<'_>, name: &str) -> String {
         let model_name = model.name();
         match model.member(name) {
-            Lookup::Unknown(gaps) => cannot_tell(&format!("{model_name}.{name}"), &gaps),
+            Lookup::Unknown(gaps) => {
+                let hint = self.hint_for_member(model, name);
+                let title = format!("no sources have {name} in {model_name}");
+                self.cannot_tell(&title, &hint, &gaps)
+            }
             _ => format!(
                 "{model_name} has no {name}, {}\n{}",
                 self.title(),
                 self.hint_for_member(model, name).lines()
             ),
         }
+    }
+
+    /// The answer about a name that nothing defines, when there may be more than the sources show.
+    fn cannot_tell(&self, title: &str, hint: &Hint, gaps: &[Gap]) -> String {
+        let reasons: Vec<_> = gaps.iter().map(|gap| format!("  {gap}\n")).collect();
+        let reasons = reasons.concat();
+        format!(
+            "{title}, {}\n{}it is not certain that it does not exist:\n{reasons}",
+            self.title(),
+            hint.lines()
+        )
     }
 
     /// Whether some module has a model with this name.
@@ -342,7 +426,8 @@ impl<'s> Perspective<'s> {
         };
         self.hint_from_adders(&self.adders(name, declares))
             .unwrap_or_else(|| {
-                let names = self.view.models().map(|model| model.name());
+                let models = self.view.models().filter(|model| !is_only_extended(model));
+                let names = models.map(|model| model.name());
                 Hint::similar(&similar(name, names))
             })
     }
@@ -467,11 +552,10 @@ pub(crate) fn with_similar(message: &str, names: &[&str]) -> String {
     }
 }
 
-/// The reasons why there may be more than the sources show.
-pub(crate) fn cannot_tell(what: &str, gaps: &[Gap]) -> String {
-    let reasons = gaps.iter().map(|gap| format!("  {gap}\n"));
-    format!(
-        "cannot tell whether {what} exists:\n{}",
-        reasons.collect::<String>()
-    )
+/// Whether classes extend the model but nobody declares it.
+pub(crate) fn is_only_extended(model: &ModelRef<'_>) -> bool {
+    model
+        .gaps()
+        .iter()
+        .any(|gap| matches!(gap, Gap::MissingParent { parent, .. } if **parent == *model.name()))
 }

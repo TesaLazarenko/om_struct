@@ -7,6 +7,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
+use crate::files::python_files;
+
 /// Names of the functions in the Python files of a module.
 pub(crate) fn of_module(folder: &Path) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
@@ -30,22 +32,11 @@ pub(crate) fn of_framework(folder: &Path) -> BTreeSet<String> {
 }
 
 fn each_line(folder: &Path, take: &mut impl FnMut(&str)) {
-    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-        let path = entry.path();
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if path.is_dir() {
-            let is_other = matches!(&*name, "addons" | "tests" | "static" | "migrations");
-            if !is_other && !name.starts_with('.') {
-                each_line(&path, take);
-            }
-        } else if name.ends_with(".py") {
-            let bytes = fs::read(&path).unwrap_or_default();
-            String::from_utf8_lossy(&bytes)
-                .lines()
-                .map(str::trim_start)
-                .for_each(&mut *take);
-        }
+    let skipped = ["addons", "tests", "static", "migrations", "node_modules"];
+    for path in python_files(folder, &skipped) {
+        let bytes = fs::read(path).unwrap_or_default();
+        let text = String::from_utf8_lossy(&bytes);
+        text.lines().map(str::trim_start).for_each(&mut *take);
     }
 }
 

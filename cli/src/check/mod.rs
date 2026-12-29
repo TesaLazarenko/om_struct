@@ -23,10 +23,10 @@ use self::doubts::{Doubt, Doubts};
 use crate::Mistake;
 use crate::arguments::Request;
 use crate::path::{Walk, walk};
-use crate::perspective::{Perspective, Sources};
+use crate::perspective::{Perspective, Sources, is_only_extended};
 
 const NEVER_CHECKED: &str =
-    "never checked: names of arguments in overrides, views and data files\n";
+    "never checked: tests, names of arguments in overrides, views and data files\n";
 
 /// One problem.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -231,7 +231,11 @@ impl<'v> Check<'v> {
 
     /// What to say when the model surely does not exist.
     fn missing_model(&self, name: &str) -> Option<String> {
-        let is_absent = matches!(self.seen.view.model(name), Lookup::Absent);
+        let is_absent = match self.seen.view.model(name) {
+            Lookup::Found(model) => is_only_extended(&model),
+            Lookup::Absent => true,
+            Lookup::Unknown(_) => false,
+        };
         is_absent.then(|| self.no_model(name))
     }
 

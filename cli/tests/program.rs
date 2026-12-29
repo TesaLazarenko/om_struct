@@ -211,8 +211,8 @@ depends: sale
 
 extends sale.order  Order  addons/stock/models.py:3-10
 
-fields: om-struct field --from stock
-methods: om-struct method --from stock
+fields: om-struct field --from stock -m stock
+methods: om-struct method --from stock -m stock
 ";
     assert_eq!(answer(&shop(), "module stock"), expected);
 }

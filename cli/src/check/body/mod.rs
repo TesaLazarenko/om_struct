@@ -3,6 +3,7 @@
 
 //! The code of methods. Only this directory and `unloaded.rs` know the parser.
 
+mod arguments;
 mod bindings;
 mod kinds;
 mod walker;
@@ -18,7 +19,9 @@ use ruff_python_parser::{ParseOptions, Parsed, parse_unchecked, parse_unchecked_
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use self::walker::Walker;
+use super::unloaded::OTHER;
 use super::{Check, Subject};
+use crate::files::python_files;
 
 /// Parses with the newest grammar; a broken file gives the part that the parser understood.
 pub(super) fn parsed(text: &str) -> Parsed<ModModule> {
@@ -57,7 +60,7 @@ impl<'t> Lines<'t> {
 }
 
 impl<'v> Check<'v> {
-    /// Checks the code of all classes of the module.
+    /// Checks the code of the module: its models and what is around them.
     pub(super) fn bodies(&self, module: ModuleRef<'_>) {
         let Some(module) = self.seen.view.snapshot().module(module.name()) else {
             return;
@@ -71,29 +74,43 @@ impl<'v> Check<'v> {
                     .push(subject);
             }
         }
-        for (path, subjects) in files {
-            let bytes = fs::read(path).unwrap_or_default();
-            let text = String::from_utf8_lossy(&bytes);
-            // The library counts lines without the byte order mark in the same way.
-            let module = parsed(&text);
-            let lines = Lines::new(&text);
-            let mut classes = Classes {
-                check: self,
-                subjects: &subjects,
-                lines: &lines,
-                path,
-            };
-            classes.visit_body(module.suite());
+        let others = python_files(module.path(), &OTHER);
+        for (path, subjects) in &files {
+            self.file(path, subjects);
         }
+        for path in others.iter().filter(|path| !files.contains_key(&***path)) {
+            self.file(path, &[]);
+        }
+    }
+
+    fn file(&self, path: &Path, subjects: &[Subject<'v>]) {
+        let bytes = fs::read(path).unwrap_or_default();
+        let text = String::from_utf8_lossy(&bytes);
+        // The library counts lines without the byte order mark in the same way.
+        let module = parsed(&text);
+        let lines = Lines::new(&text);
+        let mut classes = Classes {
+            check: self,
+            subjects,
+            lines: &lines,
+            path,
+        };
+        classes.visit_body(module.suite());
     }
 }
 
-/// Finds the classes of models among the statements of a file.
+/// Finds the classes and functions among the statements of a file.
 struct Classes<'c, 'v> {
     check: &'c Check<'v>,
     subjects: &'c [Subject<'v>],
     lines: &'c Lines<'c>,
     path: &'c Path,
+}
+
+impl<'c, 'v> Classes<'c, 'v> {
+    fn walker<'a>(&self, subject: Option<Subject<'v>>) -> Walker<'c, 'a, 'v> {
+        Walker::new(self.check, subject, self.lines, self.path)
+    }
 }
 
 impl<'a> Visitor<'a> for Classes<'_, '_> {
@@ -102,14 +119,10 @@ impl<'a> Visitor<'a> for Classes<'_, '_> {
             Stmt::ClassDef(class) => {
                 let line = self.lines.line(class.name.start());
                 let mut subjects = self.subjects.iter();
-                if let Some(subject) =
-                    subjects.find(|subject| subject.class.location().line() == line)
-                {
-                    let mut walker = Walker::new(self.check, *subject, self.lines, self.path);
-                    walker.class(class);
-                }
+                let subject = subjects.find(|subject| subject.class.location().line() == line);
+                self.walker(subject.copied()).class(class);
             }
-            Stmt::FunctionDef(_) => {}
+            Stmt::FunctionDef(function) => self.walker(None).function(function),
             _ => walk_stmt(self, statement),
         }
     }

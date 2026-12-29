@@ -71,6 +71,20 @@ impl Command {
 }
 
 impl Request {
+    /// Puts names of modules in place of paths to them.
+    pub(crate) fn name_modules(&mut self, name_of: impl Fn(&str) -> Option<String>) {
+        let names = match self.command {
+            Command::Check | Command::Module => &mut self.names[..],
+            _ => &mut [],
+        };
+        let options = self.module.iter_mut().chain(&mut self.from);
+        for word in names.iter_mut().chain(options) {
+            if let Some(name) = name_of(word) {
+                *word = name;
+            }
+        }
+    }
+
     pub(crate) fn parse(words: &[String]) -> Result<Self, Mistake> {
         let mut request = Self {
             command: Command::Help,

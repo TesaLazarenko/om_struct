@@ -43,7 +43,7 @@ pub(crate) fn answer(seen: &Perspective<'_>) -> Result<String, Mistake> {
     if has_models {
         let _ = write!(
             text,
-            "\nfields: om-struct field --from {name}\nmethods: om-struct method --from {name}\n"
+            "\nfields: om-struct field --from {name} -m {name}\nmethods: om-struct method --from {name} -m {name}\n"
         );
     } else {
         text += "no models\n";

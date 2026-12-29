@@ -6,6 +6,7 @@
 mod arguments;
 mod check;
 mod field;
+mod files;
 mod find;
 mod listing;
 mod method;
@@ -20,7 +21,7 @@ mod similar;
 use std::path::Path;
 
 use self::arguments::{Command, Request};
-use self::perspective::Perspective;
+use self::perspective::{Perspective, module_at};
 use self::settings::Settings;
 
 const HELP: &str = include_str!("help.txt");
@@ -69,7 +70,7 @@ pub fn run(words: &[String], current: &Path, home: Option<&Path>) -> Output {
 }
 
 fn answer(words: &[String], current: &Path, home: Option<&Path>) -> Result<Output, Mistake> {
-    let request = Request::parse(words)?;
+    let mut request = Request::parse(words)?;
     let answered = |text| Ok(Output { text, code: 0 });
     match request.command {
         Command::Help => return answered(HELP.to_owned()),
@@ -81,6 +82,7 @@ fn answer(words: &[String], current: &Path, home: Option<&Path>) -> Result<Outpu
     }
     let settings = Settings::find(&request, current, home)?;
     let snapshot = settings.open()?.snapshot();
+    request.name_modules(|word| module_at(&snapshot, current, word));
     if request.command == Command::Check {
         let (text, code) = check::answer(&snapshot, &request, current)?;
         return Ok(Output {

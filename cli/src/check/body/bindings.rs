@@ -31,6 +31,10 @@ pub(super) struct Bindings<'a> {
     pub(super) optional: BTreeSet<&'a str>,
     /// All texts; they may name modules when the code looks into `ir.module.module`.
     texts: BTreeSet<&'a str>,
+    /// Variables of the function around, `nonlocal`, or of the module, `global`.
+    outer: BTreeSet<&'a str>,
+    /// How many comprehensions are around; their variables are not known here.
+    comprehensions: usize,
 }
 
 impl<'a> Bindings<'a> {
@@ -40,6 +44,8 @@ impl<'a> Bindings<'a> {
         if bindings.texts.contains("ir.module.module") {
             bindings.optional.extend(&bindings.texts);
         }
+        let outer = &bindings.outer;
+        bindings.found.retain(|(name, _)| !outer.contains(name));
         bindings
     }
 
@@ -90,6 +96,12 @@ impl<'a> Bindings<'a> {
                     self.bind(target, Binding::Opaque);
                 }
             }
+            Stmt::Nonlocal(names) => self
+                .outer
+                .extend(names.names.iter().map(Identifier::as_str)),
+            Stmt::Global(names) => self
+                .outer
+                .extend(names.names.iter().map(Identifier::as_str)),
             Stmt::Import(import) => self.aliases(&import.names),
             Stmt::ImportFrom(import) => self.aliases(&import.names),
             _ => {}
@@ -151,6 +163,9 @@ impl<'a> Visitor<'a> for Bindings<'a> {
             Stmt::FunctionDef(function) => {
                 self.bind_name(Some(&function.name));
                 let inner = Self::of(&function.body);
+                let changed = inner.outer.into_iter();
+                self.found
+                    .extend(changed.map(|name| (name, Binding::Opaque)));
                 self.guarded.extend(inner.guarded);
                 self.guarded_in.extend(inner.guarded_in);
                 self.optional.extend(inner.optional);
@@ -183,6 +198,15 @@ impl<'a> Visitor<'a> for Bindings<'a> {
 
     fn visit_expr(&mut self, expression: &'a Expr) {
         match expression {
+            Expr::ListComp(_) | Expr::SetComp(_) | Expr::DictComp(_) | Expr::Generator(_) => {
+                self.comprehensions += 1;
+                walk_expr(self, expression);
+                self.comprehensions -= 1;
+                return;
+            }
+            Expr::Named(named) if self.comprehensions > 0 => {
+                self.bind(&named.target, Binding::Opaque);
+            }
             Expr::Named(named) => self.bind(&named.target, Binding::Value(&named.value)),
             Expr::Call(call) => self.guard(call),
             Expr::StringLiteral(text) => {

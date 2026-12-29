@@ -11,37 +11,26 @@ use om_struct::ModuleRef;
 use ruff_python_ast::{Expr, Stmt};
 
 use super::body::parsed;
+use crate::files::python_files;
 
 /// Directories that Odoo reads in other ways.
-const OTHER: [&str; 5] = ["tests", "migrations", "upgrades", "static", "scripts"];
+pub(super) const OTHER: [&str; 6] = [
+    "tests",
+    "migrations",
+    "upgrades",
+    "static",
+    "scripts",
+    "node_modules",
+];
 
 pub(super) fn files_with_models(module: ModuleRef<'_>) -> Vec<PathBuf> {
     let read: BTreeSet<_> = module
         .definitions()
         .map(|class| class.location().path())
         .collect();
-    let mut found = Vec::new();
-    let mut waiting = vec![module.path().to_owned()];
-    while let Some(folder) = waiting.pop() {
-        for path in entries(&folder) {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            if path.is_dir() {
-                if !OTHER.contains(&&*name) && !name.starts_with('.') {
-                    waiting.push(path);
-                }
-            } else if name.ends_with(".py") && !read.contains(&*path) && has_models(&path) {
-                found.push(path);
-            }
-        }
-    }
-    found.sort_unstable();
-    found
-}
-
-fn entries(folder: &Path) -> Vec<PathBuf> {
-    let entries = fs::read_dir(folder).into_iter().flatten();
-    entries
-        .filter_map(|entry| Some(entry.ok()?.path()))
+    let files = python_files(module.path(), &OTHER).into_iter();
+    files
+        .filter(|path| !read.contains(&**path) && has_models(path))
         .collect()
 }
 
