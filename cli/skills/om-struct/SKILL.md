@@ -1,6 +1,6 @@
 ---
 name: om-struct
-description: om-struct is a command line program that reads the Python sources of Odoo 17-20 and of custom modules and tells exactly which fields and methods a model has, who defines or overrides them, in which order super() runs, and in which file and lines. Use it instead of grep whenever a task touches Odoo Python code - writing, reviewing, porting or debugging a module, _inherit, super(), depends, compute or related, errors such as Invalid field, KeyError or AttributeError on a model. Run its check after every change of a module to find names that do not exist. Not for XML views, JavaScript or data in a database.
+description: Use BEFORE you write, fix, review or port Python code of an Odoo 17-20 module, however small the change, and again after it. Also for any question about Odoo models - which fields and methods a model has, who defines or overrides them, the order of super(), signatures, files and lines. The installed command om-struct answers from the sources of this very version, and om-struct check MODULE finds every field, method and model name that does not exist, which grep and py_compile miss. Typical signs - _inherit, super(), depends, compute, related, AttributeError, KeyError or Invalid field on a model, an upgrade to another version. Not for tasks only about XML views, JavaScript or data in a database.
 ---
 
 # om-struct
