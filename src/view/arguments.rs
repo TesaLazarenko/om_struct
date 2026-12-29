@@ -19,6 +19,7 @@ use crate::value::Value;
 /// Parameters that may have a value although no definition passes them.
 static ALWAYS_ASKED: LazyLock<Vec<Name>> = LazyLock::new(|| {
     let names = FLAGS.iter().chain(&SET_BY_ODOO).chain(&IMPLIED);
+    let names = names.chain(&TAKEN_FROM_TARGET);
     names.copied().map(Name::from).collect()
 });
 
@@ -32,8 +33,9 @@ impl<'v> FieldRef<'v> {
     /// `None` means that nobody passes it, so the default of the field class applies. The flags
     /// `store`, `readonly`, `required`, `copy` and `company_dependent` have a value also then,
     /// unless [`Self::has_unpack`]. [`Value::Computed`] is passed by code that the library does
-    /// not run; it is also the answer when [`Self::related_field`] is not found and would give
-    /// the value.
+    /// not run; it is also the answer about a parameter that Odoo takes from
+    /// [`Self::related_field`] when that field is not found. A parameter that classes of fields do
+    /// not know, such as `tracking`, is `None` then.
     ///
     /// Odoo ignores `compute`, `inverse` and `search` of a related field when it can follow the
     /// path itself; here they are given as written.
@@ -61,8 +63,8 @@ impl<'v> FieldRef<'v> {
     }
 
     /// The model that a relational field leads to: `comodel_name` after merging. `None` where
-    /// nobody passes it, see [`Self::has_unpack`], and for what is not a name, such as `False`. A few fields of other kinds pass a name that
-    /// Odoo ignores.
+    /// nobody passes it, see [`Self::has_unpack`], and for what is not a name, such as `False`. A
+    /// few fields of other kinds pass a name that Odoo ignores.
     #[must_use]
     pub fn comodel(&self) -> Option<Value> {
         let comodel = self.argument("comodel_name");
@@ -158,7 +160,8 @@ impl<'v, 's> Merged<'v, 's> {
                     Some(target) if is_listed => target.argument(name),
                     Some(target) if target.field.delegation().is_some() => None,
                     Some(target) => target.argument_for_taker(name),
-                    None => own.or_else(|| self.related.as_ref().map(as_computed)),
+                    None if is_listed => own.or_else(|| self.related.as_ref().map(as_computed)),
+                    None => own,
                 };
             }
         }

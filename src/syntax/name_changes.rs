@@ -130,6 +130,7 @@ impl<'s> Visitor<'s> for NameChanges<'s> {
                 self.class_start = self.of_classes.len();
             }
             Stmt::AugAssign(assignment) => self.add(&assignment.target),
+            Stmt::AnnAssign(assignment) if assignment.value.is_none() => return,
             _ => {}
         }
         self.depth += 1;

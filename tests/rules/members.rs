@@ -409,3 +409,47 @@ class After(models.Model):
     assert_eq!(kind("before"), "datetime");
     assert_eq!(kind("after"), "zoned");
 }
+
+#[test]
+fn an_annotation_without_a_value_does_not_change_a_name() {
+    let view = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "
+fields: object
+models: object
+LABEL: str
+LABEL = 'Label'
+
+class Order(models.Model):
+    _name = 'order'
+    LABEL: str
+
+    title = fields.Char(LABEL)
+
+class SameFile(models.Model):
+    _name = 'same.file'
+
+    title = fields.Char(LABEL)
+",
+        )
+        .module(
+            "importing",
+            &["order"],
+            "
+from odoo.addons.order.models import LABEL
+
+class Importing(models.Model):
+    _name = 'importing'
+
+    title = fields.Char(LABEL)
+",
+        )
+        .view("importing");
+    for name in ["order", "same.file", "importing"] {
+        let title = model(&view, name).field("title").found().unwrap();
+        let label = title.argument("string").unwrap();
+        assert_eq!(label.to_string(), "'Label'", "{name}");
+    }
+}

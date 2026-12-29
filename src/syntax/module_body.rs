@@ -70,8 +70,10 @@ impl ModuleBody<'_, '_> {
                 Stmt::FunctionDef(function) => self.rebind(function.name.as_str()),
                 Stmt::Assign(assignment) => self.assignment(assignment),
                 Stmt::AnnAssign(assignment) => {
-                    let target = slice::from_ref(&*assignment.target);
-                    self.assign(target, assignment.value.as_deref());
+                    if assignment.value.is_some() {
+                        let target = slice::from_ref(&*assignment.target);
+                        self.assign(target, assignment.value.as_deref());
+                    }
                 }
                 Stmt::AugAssign(assignment) => {
                     let is_certain = self.conditions.is_empty();

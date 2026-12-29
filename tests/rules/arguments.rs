@@ -582,3 +582,30 @@ class Order(models.Model):
     assert!(comodel("computed").is_some());
     assert_eq!(comodel("wrong"), None);
 }
+
+#[test]
+fn a_related_field_without_a_target_answers_the_same_one_by_one_and_all_at_once() {
+    let view = Sources::new("18.0")
+        .module(
+            "order",
+            &["base"],
+            "
+class Order(models.Model):
+    _name = 'order'
+
+    lost = fields.Char('Own', related='nothing.name')
+",
+        )
+        .view("order");
+    let lost = model(&view, "order").field("lost").found().unwrap();
+    assert!(lost.related_field().is_none());
+    assert_eq!(lost.argument("string").unwrap().to_string(), "'Own'");
+    assert!(matches!(lost.argument("help"), Some(Value::Computed(_))));
+    assert_eq!(lost.argument("tracking"), None);
+    assert_eq!(lost.argument("no_such_parameter"), None);
+    let all = lost.arguments();
+    let asked = ["string", "help", "groups", "domain", "size", "tracking"];
+    for name in asked {
+        assert_eq!(all.get(name).cloned(), lost.argument(name), "{name}");
+    }
+}

@@ -438,7 +438,9 @@ class Field:
 
     def argument(self, name: str, default: _Default | None = None) -> Value | _Default:
         """The parameter after all definitions are merged, with what Odoo adds to computed,
-        related and delegated fields; `default` when nobody passes it."""
+        related and delegated fields; `default` when nobody passes it. When `related_field` is not
+        found, what Odoo takes from it is `Computed`, except parameters that classes of fields do
+        not know, such as `tracking`: those get `default`."""
 
     @property
     def arguments(self) -> dict[str, Value]:
@@ -448,8 +450,8 @@ class Field:
     def comodel(self) -> str | Computed | None:
         """`comodel_name`, the model that a relational field leads to; `Computed` when code or a
         path in `related` that is not found decides it. `None` when no visible module passes it, see
-        `has_unpack` and `Model.gaps`, or when what it passes is not a name. Look at `kind` too: a few fields of other kinds pass a
-        `comodel_name` that Odoo ignores."""
+        `has_unpack` and `Model.gaps`, or when what it passes is not a name. Look at `kind` too: a
+        few fields of other kinds pass a `comodel_name` that Odoo ignores."""
 
     @property
     def related_field(self) -> Field | None:

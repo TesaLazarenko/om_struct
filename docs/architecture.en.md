@@ -240,7 +240,8 @@ apply:
   name of `aggregator`.
 - **A foreign parameter** (`tracking` of the module `mail`) passes through `related` only one step and only to a model
   that accepts it. Code decides that (`_valid_field_parameter`), so when models have different functions of this kind,
-  the value is marked as computed.
+  the value is marked as computed. When the field at the end of the path is not found, such a parameter is not in the
+  answer, while those that `related` always takes are marked as computed.
 - **A field with `sparse`** (the module `base_sparse_field`) is neither stored nor copied.
 
 ### 5.7. Constants in arguments of fields
