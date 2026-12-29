@@ -1,6 +1,6 @@
 ---
 name: om-struct
-description: Use BEFORE you write, fix, review or port Python code of an Odoo 17-20 module, however small the change, and again after it. Also for any question about Odoo models - which fields and methods a model has, who defines or overrides them, the order of super(), signatures, files and lines. The installed command om-struct answers from the sources of this very version, and om-struct check MODULE finds every field, method and model name that does not exist, which grep and py_compile miss. Typical signs - _inherit, super(), depends, compute, related, AttributeError, KeyError or Invalid field on a model, an upgrade to another version. Not for tasks only about XML views, JavaScript or data in a database.
+description: For Python code only. Use BEFORE you write, fix, review or port Python code of an Odoo 17-20 module, however small the change, and again after it. Also for any question about Odoo models - which fields and methods a model has, who defines or overrides them, the order of super(), signatures, files and lines. The installed command om-struct answers from the sources of this very version, and om-struct check MODULE finds every field, method and model name that does not exist, which grep and py_compile miss. Typical signs - _inherit, super(), depends, compute, related, AttributeError, KeyError or Invalid field on a model, an upgrade to another version. Do NOT use it, not even check, when you change only XML views, JavaScript, CSS or data files - it does not read them, so it can neither help nor verify such a change.
 ---
 
 # om-struct
@@ -49,7 +49,7 @@ of a module that is the default.
    between versions of Odoo.
 2. If the answer says `put it into depends`, the name exists but the module does not see it. Add the dependency only if the
    task allows it, otherwise find another way.
-3. After every change run `om-struct check my_module` and read all of the report:
+3. After every change of Python code run `om-struct check my_module` and read all of the report:
    - **problems** are names that do not exist and overrides that do not fit: open the line, make sure, then correct it;
    - **check by hand** are names that nothing in sight has, but the model is not evident: look at each one, names from an old
      version of Odoo hide here;
