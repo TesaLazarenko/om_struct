@@ -20,16 +20,10 @@ a module that this version of Odoo does not have.
 
 The program is one file for Linux that works in any distribution. Releases have it from `v0.4.0` on.
 
-Intel or AMD:
+The command itself takes the file for your processor, Intel/AMD (`x86_64`) or ARM (`aarch64`):
 
 ```bash
-curl -fL --create-dirs -o ~/.local/bin/om-struct https://github.com/TesaLazarenko/om_struct/releases/latest/download/om-struct-linux-x86_64 && chmod +x ~/.local/bin/om-struct
-```
-
-ARM:
-
-```bash
-curl -fL --create-dirs -o ~/.local/bin/om-struct https://github.com/TesaLazarenko/om_struct/releases/latest/download/om-struct-linux-aarch64 && chmod +x ~/.local/bin/om-struct
+curl -fL --create-dirs -o ~/.local/bin/om-struct "https://github.com/TesaLazarenko/om_struct/releases/latest/download/om-struct-linux-$(uname -m)" && chmod +x ~/.local/bin/om-struct
 ```
 
 The directory `~/.local/bin` has to be in `PATH`. To update the program, run the same command again; to remove it, delete

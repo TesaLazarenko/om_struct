@@ -20,16 +20,10 @@
 
 Програма це один файл для Linux, який працює в будь-якому дистрибутиві. Він є у випусках, починаючи з `v0.4.0`.
 
-Intel або AMD:
+Команда сама бере файл для вашого процесора, Intel/AMD (`x86_64`) чи ARM (`aarch64`):
 
 ```bash
-curl -fL --create-dirs -o ~/.local/bin/om-struct https://github.com/TesaLazarenko/om_struct/releases/latest/download/om-struct-linux-x86_64 && chmod +x ~/.local/bin/om-struct
-```
-
-ARM:
-
-```bash
-curl -fL --create-dirs -o ~/.local/bin/om-struct https://github.com/TesaLazarenko/om_struct/releases/latest/download/om-struct-linux-aarch64 && chmod +x ~/.local/bin/om-struct
+curl -fL --create-dirs -o ~/.local/bin/om-struct "https://github.com/TesaLazarenko/om_struct/releases/latest/download/om-struct-linux-$(uname -m)" && chmod +x ~/.local/bin/om-struct
 ```
 
 Тека `~/.local/bin` має бути в `PATH`. Щоб оновити програму, запустіть ту саму команду ще раз; щоб видалити, видаліть
