@@ -4,6 +4,7 @@
 //! Runs again only the files that a change of contents reaches. Whatever it cannot repeat
 //! exactly, such as another order of imports, makes it give up, and all files run anew.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
@@ -53,9 +54,8 @@ impl<'l> Loader<'l> {
         changed: &[(Name, Source)],
     ) -> Self {
         let mut loader = Self::new(layout, files, Sources::default());
-        loader.namespaces.clone_from(&last.namespaces);
-        loader.unclear.clone_from(&last.unclear);
-        loader.implicit.clone_from(&last.implicit);
+        loader.loaded.namespaces.clone_from(&last.namespaces);
+        loader.loaded.unclear.clone_from(&last.unclear);
         loader.loaded.sources.clone_from(&last.sources);
         loader.loaded.sources.extend(changed.iter().cloned());
         loader.loaded.history.clone_from(&last.history);
@@ -68,13 +68,7 @@ impl<'l> Loader<'l> {
         if before.trace.is_fixed {
             return None;
         }
-        let file = match self.loaded.sources.get(&before.dotted)? {
-            Source::Package(path, stamp) => (Arc::clone(path), *stamp, true),
-            Source::File(path, stamp) => (Arc::clone(path), *stamp, false),
-            Source::Folder(_) | Source::Missing(_) => return None,
-        };
-        self.namespaces.remove(&before.dotted);
-        self.unclear.remove(&before.dotted);
+        let file = self.loaded.sources.get(&before.dotted)?.file()?;
         // They are found again through the files of Odoo that the file may see.
         self.implicit = None;
         self.redo = Some(Redo {
@@ -132,11 +126,11 @@ impl<'l> Loader<'l> {
                 let is_later = dotted.rsplit_once('.').is_some_and(|(package, part)| {
                     self.attached_later(&package.into()).contains(part)
                 });
-                let is_new = !self.namespaces.contains_key(dotted);
+                let is_new = !self.loaded.namespaces.contains_key(dotted);
                 if is_addon(dotted) && (is_new || is_later) {
                     self.give_up();
                 }
-                self.namespaces.entry(dotted.clone()).or_default();
+                self.loaded.namespaces.entry(dotted.clone()).or_default();
                 true
             }
             Some(Source::Package(..) | Source::File(..)) => {
@@ -159,7 +153,7 @@ impl<'l> Loader<'l> {
             self.attach(&before.dotted, part, &child.dotted);
         }
         self.add_attached(before, met);
-        self.check_reads_of(&before.dotted, id..id + child.size as usize);
+        self.check_reads_of(&before.dotted, child.subtree(id));
         if let Some(frame) = self.running.last_mut() {
             frame.trace.children.push(child.dotted.clone());
             frame.trace.segments.push(Segment::default());
@@ -176,8 +170,8 @@ impl<'l> Loader<'l> {
     }
 
     /// Whether the files of `runs` still see in the file that runs again what they saw then.
-    fn check_reads_of(&mut self, file: &Name, runs: std::ops::Range<usize>) {
-        let unclear = self.unclear.get(file);
+    fn check_reads_of(&mut self, file: &Name, runs: Range<usize>) {
+        let unclear = self.loaded.unclear.get(file);
         let is_as_before = runs
             .filter_map(|id| self.loaded.history.run(id))
             .all(|run| {

@@ -4,13 +4,14 @@
 //! What each run of a file gave and what it took from other files, so that after a change only
 //! the files that the change reaches run again.
 
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::class::ClassHandle;
-use super::loader::{BrokenFile, Loaded, Target};
+use super::loader::{BrokenFile, Loaded, Target, count};
 use crate::text::Name;
 
 /// What a name of a module gave to the file that asked for it.
@@ -27,8 +28,8 @@ pub(super) struct Segment {
     /// Classes that build models, in the order of registration.
     pub(super) models: Vec<ClassHandle>,
     pub(super) broken: Vec<BrokenFile>,
-    /// Files that replace the functions of Odoo that build models.
-    pub(super) patches: Vec<Arc<Path>>,
+    /// The last file that replaces functions of Odoo that build models.
+    pub(super) patch: Option<Arc<Path>>,
 }
 
 /// What the code of one file gave and took.
@@ -79,10 +80,9 @@ pub(super) struct Run {
 }
 
 impl Run {
-    /// Whether the run with the number `other` is this one, whose number is `id`, or happened
-    /// during it.
-    pub(super) fn holds(&self, id: usize, other: usize) -> bool {
-        (id..id + self.size as usize).contains(&other)
+    /// The numbers of this run, whose number is `id`, and of the runs that happened during it.
+    pub(super) fn subtree(&self, id: usize) -> Range<usize> {
+        id..id + self.size as usize
     }
 }
 
@@ -117,6 +117,13 @@ pub(super) struct Replacement {
     pub(super) name: Name,
     /// How many runs had ended by then.
     pub(super) at: u32,
+}
+
+impl Order {
+    /// How many runs have ended by now.
+    pub(super) fn now(&self) -> u32 {
+        count(self.ended.len())
+    }
 }
 
 /// All runs of one loading; a run is known by its place in the order of starting.
@@ -173,7 +180,7 @@ impl History {
                 let models = loaded.definitions.entry(module.clone()).or_default();
                 models.extend_from_slice(&segment.models);
             }
-            if let Some(path) = segment.patches.last() {
+            if let Some(path) = &segment.patch {
                 loaded.patches.insert(module.clone(), Arc::clone(path));
             }
         }

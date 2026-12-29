@@ -41,7 +41,7 @@ pub struct Snapshot {
     data: Arc<SnapshotData>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct SnapshotData {
     pub(crate) layout: Arc<Layout>,
     /// Shared with the previous snapshot when nothing changed since it.

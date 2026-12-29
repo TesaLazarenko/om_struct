@@ -40,7 +40,7 @@ pub struct Project {
 #[derive(Debug, Default)]
 struct Caches {
     manifests: ManifestCache,
-    files: Memory,
+    memory: Memory,
 }
 
 /// Manifests of modules, or why they are not readable.
@@ -132,7 +132,7 @@ impl Project {
     /// this project are not parsed again.
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
-        Snapshot::read(&self.layout, &self.caches.files)
+        Snapshot::read(&self.layout, &self.caches.memory)
     }
 
     /// A value that changes when a Python file of the module, of its dependencies or of Odoo

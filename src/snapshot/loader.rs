@@ -12,7 +12,7 @@ use super::build_class::FieldClass;
 use super::class::ClassHandle;
 use super::history::{History, Replacement, Trace};
 use super::read_facts::{read_facts, unreadable};
-use super::source::{Source, Sources};
+use super::source::{Source, SourceFile, Sources};
 use crate::file_cache::{FileCache, Stamp};
 use crate::member::FieldFacts;
 use crate::project::Layout;
@@ -56,8 +56,8 @@ pub(crate) struct Loaded {
     /// What a next loading after a change of files starts from.
     pub(super) history: History,
     pub(super) namespaces: FxHashMap<Name, Arc<Names>>,
+    /// Names of each file through which no constant is known, see [`FileFacts::unclear`].
     pub(super) unclear: FxHashMap<Name, Arc<BTreeSet<Name>>>,
-    pub(super) implicit: Option<Implicit>,
 }
 
 /// The names of a module with what they stand for.
@@ -110,9 +110,6 @@ pub(super) struct Frame {
 pub(super) struct Loader<'l> {
     pub(super) layout: &'l Layout,
     cache: &'l FileCache<FileFacts>,
-    pub(super) namespaces: FxHashMap<Name, Arc<Names>>,
-    /// Names of each file through which no constant is known, see [`FileFacts::unclear`].
-    pub(super) unclear: FxHashMap<Name, Arc<BTreeSet<Name>>>,
     /// What is known about the disk without looking at it.
     known: Sources,
     shared: Shared,
@@ -141,8 +138,6 @@ impl<'l> Loader<'l> {
         Self {
             layout,
             cache,
-            namespaces: FxHashMap::default(),
-            unclear: FxHashMap::default(),
             known,
             shared: Shared::default(),
             implicit: None,
@@ -165,9 +160,6 @@ impl<'l> Loader<'l> {
         let history = std::mem::take(&mut self.loaded.history);
         history.fill(&mut self.loaded);
         self.loaded.history = history;
-        self.loaded.namespaces = self.namespaces;
-        self.loaded.unclear = self.unclear;
-        self.loaded.implicit = self.implicit;
         self.loaded
     }
 
@@ -212,7 +204,7 @@ impl<'l> Loader<'l> {
     fn lookup(&mut self, file: &Name, dotted: &str) -> Option<Target> {
         let mut parts = dotted.split('.');
         let first = parts.next()?;
-        let target = self.namespaces.get(file)?.get(first)?.clone();
+        let target = self.loaded.namespaces.get(file)?.get(first)?.clone();
         let mut is_unclear = self.is_unclear(file, first);
         let mut current = self.resolve(target)?;
         for part in parts {
@@ -229,12 +221,12 @@ impl<'l> Loader<'l> {
     }
 
     pub(super) fn is_unclear(&self, file: &Name, name: &str) -> bool {
-        let names = self.unclear.get(file);
+        let names = self.loaded.unclear.get(file);
         names.is_some_and(|names| names.contains(name))
     }
 
     fn mark_unclear(&mut self, file: &FileContext, name: &Name) {
-        let names = self.unclear.entry(file.dotted.clone()).or_default();
+        let names = self.loaded.unclear.entry(file.dotted.clone()).or_default();
         Arc::make_mut(names).insert(name.clone());
     }
 
@@ -273,7 +265,7 @@ impl<'l> Loader<'l> {
     }
 
     fn exists(&mut self, dotted: &Name) -> bool {
-        self.namespaces.contains_key(dotted)
+        self.loaded.namespaces.contains_key(dotted)
             || !matches!(self.source(dotted), None | Some(Source::Missing(_)))
     }
 
@@ -309,7 +301,7 @@ impl<'l> Loader<'l> {
     fn import_addon(&mut self, dotted: &str) {
         // The packages that hold it have run before it. A file that runs again meets them
         // all anew, to check that they come in the same order.
-        if self.redo.is_none() && self.namespaces.contains_key(dotted) {
+        if self.redo.is_none() && self.loaded.namespaces.contains_key(dotted) {
             return;
         }
         let Some(rest) = dotted.strip_prefix("odoo.addons.") else {
@@ -318,11 +310,11 @@ impl<'l> Loader<'l> {
         let mut parent: Name = "odoo.addons".into();
         for part in rest.split('.') {
             let current: Name = format!("{parent}.{part}").into();
-            let is_new = self.redo.is_none() && !self.namespaces.contains_key(&current);
+            let is_new = self.redo.is_none() && !self.loaded.namespaces.contains_key(&current);
             if !self.run(&current) {
                 return;
             }
-            if is_new && self.namespaces.contains_key(&parent) {
+            if is_new && self.loaded.namespaces.contains_key(&parent) {
                 self.attach(&parent, part, &current);
                 self.note_attachment(&parent, part);
             }
@@ -335,13 +327,15 @@ impl<'l> Loader<'l> {
         if self.redo.is_some() {
             return self.meet(dotted);
         }
-        if self.namespaces.contains_key(dotted) {
+        if self.loaded.namespaces.contains_key(dotted) {
             return true;
         }
         match self.source(dotted) {
             None | Some(Source::Missing(_)) => false,
             Some(Source::Folder(_)) => {
-                self.namespaces.insert(dotted.clone(), Arc::default());
+                self.loaded
+                    .namespaces
+                    .insert(dotted.clone(), Arc::default());
                 // No run shows when its package got the folder.
                 if is_addon(dotted)
                     && let Some(frame) = self.running.last_mut()
@@ -350,26 +344,31 @@ impl<'l> Loader<'l> {
                 }
                 true
             }
-            Some(Source::Package(path, stamp)) => {
-                self.run_new(dotted, (path, stamp, true));
-                true
-            }
-            Some(Source::File(path, stamp)) => {
-                self.run_new(dotted, (path, stamp, false));
+            Some(source @ (Source::Package(..) | Source::File(..))) => {
+                if let Some(file) = source.file() {
+                    self.run_new(dotted, file);
+                }
                 true
             }
         }
     }
 
     /// Runs the code of a file.
-    pub(super) fn execute(&mut self, dotted: &Name, file: (Arc<Path>, Stamp, bool)) {
-        let (path, stamp, is_package) = file;
-        self.namespaces.insert(dotted.clone(), Arc::default());
+    pub(super) fn execute(&mut self, dotted: &Name, file: SourceFile) {
+        let SourceFile {
+            path,
+            stamp,
+            is_package,
+        } = file;
+        self.loaded
+            .namespaces
+            .insert(dotted.clone(), Arc::default());
         let facts = read_facts(self.cache, &path, stamp, &self.shared).unwrap_or_else(|error| {
             self.loaded.has_other_sources = true;
             unreadable(&error).into()
         });
-        self.unclear
+        self.loaded
+            .unclear
             .insert(dotted.clone(), Arc::clone(&facts.unclear));
         let file = FileContext {
             dotted: dotted.clone(),
@@ -455,17 +454,7 @@ impl<'l> Loader<'l> {
                 let Some(source) = import_source(file, *level, path.as_deref()) else {
                     return false;
                 };
-                let mut are_found = true;
-                for (original, alias) in names {
-                    let target = self.import_name(file, &source, original, &step.conditions);
-                    are_found &= target.is_some();
-                    if &**original != "*" {
-                        let name = alias.as_ref().unwrap_or(original).clone();
-                        let target = target.unwrap_or(Target::Other);
-                        self.follow_unclear(file, &name, &source, original);
-                        self.bind(file, name, Some(target), is_certain);
-                    }
-                }
+                let are_found = self.import_names(file, &source, names, &step.conditions);
                 let is_own = *level > 0 && step.conditions.is_empty();
                 if is_own && !are_found && self.lacks_file(&source, path.is_none()) {
                     self.report_line(file, *line, "imports a module that is not found");
@@ -542,7 +531,7 @@ impl<'l> Loader<'l> {
             if found.is_none() && is_of_odoo {
                 return;
             }
-            let names = self.namespaces.get(&file.dotted);
+            let names = self.loaded.namespaces.get(&file.dotted);
             let known = names.and_then(|names| names.get(&name)).cloned();
             let known = known.and_then(|known| self.resolve(known));
             let is_unclear = match (&known, &found) {
@@ -555,8 +544,35 @@ impl<'l> Loader<'l> {
         if file.facts.breakage.is_some() {
             self.mark_unclear(file, &name);
         }
-        let names = self.namespaces.entry(file.dotted.clone()).or_default();
+        let names = self
+            .loaded
+            .namespaces
+            .entry(file.dotted.clone())
+            .or_default();
         Arc::make_mut(names).insert(name, target.unwrap_or(Target::Other));
+    }
+
+    /// Binds the names of `from source import …`; `false` when some of them are not found.
+    fn import_names(
+        &mut self,
+        file: &FileContext,
+        source: &Name,
+        names: &[(Name, Option<Name>)],
+        conditions: &[Condition],
+    ) -> bool {
+        let is_certain = !conditions.contains(&Condition::Perhaps);
+        let mut are_found = true;
+        for (original, alias) in names {
+            let target = self.import_name(file, source, original, conditions);
+            are_found &= target.is_some();
+            if &**original != "*" {
+                let name = alias.as_ref().unwrap_or(original).clone();
+                let target = target.unwrap_or(Target::Other);
+                self.follow_unclear(file, &name, source, original);
+                self.bind(file, name, Some(target), is_certain);
+            }
+        }
+        are_found
     }
 
     /// What `from source import name` gives; `None` when there is no such name. A star binds
@@ -603,7 +619,8 @@ impl<'l> Loader<'l> {
         known.or_else(|| {
             let child = Name::from(format!("{source}.{name}"));
             self.import_addon(&child);
-            self.namespaces
+            self.loaded
+                .namespaces
                 .contains_key(&child)
                 .then_some(Target::Module(child))
         })
@@ -612,7 +629,7 @@ impl<'l> Loader<'l> {
     /// Whether an import failed because of a file: the module itself or, for `from . import
     /// name`, a module in its package. A name may also be made by code that is not followed.
     fn lacks_file(&self, source: &Name, names_modules: bool) -> bool {
-        names_modules || !self.namespaces.contains_key(source)
+        names_modules || !self.loaded.namespaces.contains_key(source)
     }
 
     /// Whether a dotted name starts with something that is not in the sources of Odoo.
@@ -624,7 +641,7 @@ impl<'l> Loader<'l> {
         {
             return false;
         }
-        let names = self.namespaces.get(file);
+        let names = self.loaded.namespaces.get(file);
         match names.and_then(|names| names.get(first)) {
             None => true,
             Some(Target::Module(module) | Target::Member { module, .. }) => !is_odoo(module),
@@ -635,7 +652,7 @@ impl<'l> Loader<'l> {
     /// Whether a dotted name starts with a module or a name of Odoo.
     fn is_from_odoo(&self, file: &Name, dotted: &str) -> bool {
         let first = dotted.split('.').next().unwrap_or(dotted);
-        let names = self.namespaces.get(file);
+        let names = self.loaded.namespaces.get(file);
         match names.and_then(|names| names.get(first)) {
             Some(Target::Module(module) | Target::Member { module, .. }) => is_odoo(module),
             _ => false,
@@ -655,9 +672,9 @@ impl<'l> Loader<'l> {
             order.replaced.push(Replacement {
                 module: module.clone(),
                 name: name.clone(),
-                at: count(order.ended.len()),
+                at: order.now(),
             });
-            let names = self.namespaces.entry(module).or_default();
+            let names = self.loaded.namespaces.entry(module).or_default();
             Arc::make_mut(names).insert(name.clone(), Target::Class(class));
             self.implicit = None;
             // Running it again alone would not take the change back.
@@ -691,7 +708,7 @@ impl<'l> Loader<'l> {
             _ => false,
         };
         if changes_models && let Some(segment) = self.segment() {
-            segment.patches.push(Arc::clone(&file.path));
+            segment.patch = Some(Arc::clone(&file.path));
         }
     }
 }

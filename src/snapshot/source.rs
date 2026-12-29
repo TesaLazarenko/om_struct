@@ -25,6 +25,15 @@ pub(super) enum Source {
     Missing(Arc<Path>),
 }
 
+/// A file of Python with its state at one moment.
+#[derive(Clone, Debug)]
+pub(super) struct SourceFile {
+    pub(super) path: Arc<Path>,
+    pub(super) stamp: Stamp,
+    /// Whether it is the `__init__.py` of a package.
+    pub(super) is_package: bool,
+}
+
 /// Dotted names with what was found for them.
 pub(super) type Sources = FxHashMap<Name, Source>;
 
@@ -46,6 +55,20 @@ impl Source {
         } else {
             Self::Missing(path.into())
         }
+    }
+
+    /// The file to run; `None` for a folder and for what is missing.
+    pub(super) fn file(&self) -> Option<SourceFile> {
+        let (path, stamp, is_package) = match self {
+            Self::Package(path, stamp) => (path, *stamp, true),
+            Self::File(path, stamp) => (path, *stamp, false),
+            Self::Folder(_) | Self::Missing(_) => return None,
+        };
+        Some(SourceFile {
+            path: Arc::clone(path),
+            stamp,
+            is_package,
+        })
     }
 
     /// Whether both are one file, whatever it holds.

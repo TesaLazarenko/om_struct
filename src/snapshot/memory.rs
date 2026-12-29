@@ -19,14 +19,8 @@ use crate::threads;
 #[derive(Debug, Default)]
 pub(crate) struct Memory {
     files: FileCache<FileFacts>,
-    last: Mutex<Option<Last>>,
-}
-
-/// The result of the last loading, from which the next one starts.
-#[derive(Debug)]
-struct Last {
-    layout: Arc<Layout>,
-    loaded: Arc<Loaded>,
+    /// The result of the last loading, from which the next one starts.
+    last: Mutex<Option<SnapshotData>>,
 }
 
 impl Memory {
@@ -35,14 +29,12 @@ impl Memory {
             Some(last) => self.reload(layout, &last),
             None => self.load(layout),
         };
-        *self.last() = Some(Last {
-            layout: Arc::clone(layout),
-            loaded: Arc::clone(&loaded),
-        });
-        SnapshotData {
+        let data = SnapshotData {
             layout: Arc::clone(layout),
             loaded,
-        }
+        };
+        *self.last() = Some(data.clone());
+        data
     }
 
     /// The last result, if it came from the same modules; another one is let go.
@@ -83,7 +75,7 @@ impl Memory {
         Arc::new(Loader::new(layout, &self.files, known).load_all())
     }
 
-    fn last(&self) -> MutexGuard<'_, Option<Last>> {
+    fn last(&self) -> MutexGuard<'_, Option<SnapshotData>> {
         self.last.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

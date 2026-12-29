@@ -3,14 +3,13 @@
 
 //! What the loader notes about each run of a file, for [`super::redo`] to start from.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
 
 use super::history::{Answer, Attachment, Run, Segment, Trace};
-use super::loader::{Frame, Loader, Target, count, is_addon, module_of};
-use crate::file_cache::Stamp;
+use super::loader::{Frame, Loader, Redo, Target, count, is_addon, module_of};
+use super::source::SourceFile;
 use crate::text::Name;
 
 /// How far a file has come at the point that the running file has reached.
@@ -46,7 +45,7 @@ impl Loader<'_> {
             Some(Progress::Later | Progress::Own) | None => {}
         }
         let later = self.attached_later(module);
-        let names = self.namespaces.get(module).into_iter();
+        let names = self.loaded.namespaces.get(module).into_iter();
         names
             .flat_map(|names| names.iter())
             .filter(|(name, _)| !name.starts_with('_'))
@@ -86,10 +85,10 @@ impl Loader<'_> {
     /// What `name` of a module stands for, leaving out the submodule of that name: that one is
     /// found anyway, so it makes no difference whether its package has the name yet.
     pub(super) fn meaning(&self, module: &str, name: &str) -> Option<Target> {
-        let target = self.namespaces.get(module)?.get(name)?;
+        let target = self.loaded.namespaces.get(module)?.get(name)?;
         let is_submodule = matches!(target, Target::Module(found)
             if found.strip_prefix(module).and_then(|rest| rest.strip_prefix('.')) == Some(name)
-                && self.namespaces.contains_key(found));
+                && self.loaded.namespaces.contains_key(found));
         (!is_submodule).then(|| target.clone())
     }
 
@@ -105,7 +104,7 @@ impl Loader<'_> {
         };
         Some(match &self.redo {
             Some(redo) if run.ended < redo.now => Progress::Ended,
-            Some(redo) if run.holds(id, redo.id) => Progress::Running,
+            Some(redo) if run.subtree(id).contains(&redo.id) => Progress::Running,
             Some(_) => Progress::Later,
             None => Progress::Ended,
         })
@@ -148,14 +147,12 @@ impl Loader<'_> {
 
     /// Submodules that a package got after the point that a file which runs again has reached.
     pub(super) fn attached_later(&mut self, package: &Name) -> FxHashSet<Name> {
-        let order = Arc::clone(&self.loaded.history.order);
-        let attached = order
-            .attachments
-            .get(package)
-            .filter(|_| self.redo.is_some());
         let mut later = FxHashSet::default();
-        for attachment in attached.into_iter().flatten() {
-            let now = self.redo.as_ref().map_or(u32::MAX, |redo| redo.now);
+        let Some(&Redo { now, .. }) = self.redo.as_ref() else {
+            return later;
+        };
+        let order = Arc::clone(&self.loaded.history.order);
+        for attachment in order.attachments.get(package).into_iter().flatten() {
             let module: Name = format!("{package}.{}", attachment.part).into();
             if attachment.at > now {
                 later.insert(attachment.part.clone());
@@ -169,7 +166,7 @@ impl Loader<'_> {
 
     /// Gives a package the name of its submodule unless it uses the name for something else.
     pub(super) fn attach(&mut self, package: &Name, part: &str, module: &Name) {
-        if let Some(names) = self.namespaces.get_mut(package) {
+        if let Some(names) = self.loaded.namespaces.get_mut(package) {
             let names = Arc::make_mut(names);
             names
                 .entry(part.into())
@@ -191,7 +188,7 @@ impl Loader<'_> {
         let order = Arc::make_mut(&mut self.loaded.history.order);
         let attachment = Attachment {
             after,
-            at: count(order.ended.len()),
+            at: order.now(),
             part: part.into(),
         };
         let attached = order.attachments.entry(package.clone()).or_default();
@@ -199,11 +196,11 @@ impl Loader<'_> {
     }
 
     /// Runs a file for the first time and records the run.
-    pub(super) fn run_new(&mut self, dotted: &Name, file: (Arc<Path>, Stamp, bool)) {
+    pub(super) fn run_new(&mut self, dotted: &Name, file: SourceFile) {
         let id = self.loaded.history.runs.len();
         self.loaded.history.runs.push(None);
         let order = Arc::make_mut(&mut self.loaded.history.order);
-        let started = count(order.ended.len());
+        let started = order.now();
         order.ids.insert(dotted.clone(), id);
         order.timeline.push((id, 0));
         if let Some(parent) = self.running.last_mut() {
@@ -217,7 +214,7 @@ impl Loader<'_> {
         let trace = self.running.pop().map(|frame| frame.trace);
         let size = count(self.loaded.history.runs.len() - id);
         let order = Arc::make_mut(&mut self.loaded.history.order);
-        let ended = count(order.ended.len());
+        let ended = order.now();
         order.ended.push(id);
         if let Some(parent) = self.running.last_mut() {
             order
