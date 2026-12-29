@@ -1,6 +1,6 @@
 ---
 name: om-struct
-description: Answers what Odoo models consist of and checks modules with the command line program om-struct. Use when writing, changing, reviewing or porting Odoo 17-20 modules - to find which fields and methods a model has, who defines or overrides them, the order of super(), signatures, file and lines, what a module depends on - and after every change of a module, to find names that do not exist. Use it before searching the Odoo sources with grep.
+description: om-struct is a command line program that reads the Python sources of Odoo 17-20 and of custom modules and tells exactly which fields and methods a model has, who defines or overrides them, in which order super() runs, and in which file and lines. Use it instead of grep whenever a task touches Odoo Python code - writing, reviewing, porting or debugging a module, _inherit, super(), depends, compute or related, errors such as Invalid field, KeyError or AttributeError on a model. Run its check after every change of a module to find names that do not exist. Not for XML views, JavaScript or data in a database.
 ---
 
 # om-struct
@@ -12,11 +12,12 @@ description: Answers what Odoo models consist of and checks modules with the com
 
 Run `om-struct help`: it is the full and current instruction.
 
-- **No such command.** Tell the user and give them the link to the installation:
+- **No such command.** Try `~/.local/bin/om-struct`, the usual place, which may be missing from `PATH`. If it is not there
+  either, tell the user and give them the link to the installation:
   https://github.com/TesaLazarenko/om_struct/blob/main/cli/README.en.md. Do not install it without their consent. Until
   then search the sources as usual.
 - **It cannot find Odoo.** It needs `om-struct.toml` in the root of the project. Look for the directories, or ask the user,
-  and create the file:
+  create the file and say that you did:
 
   ```toml
   odoo = "../odoo"      # has odoo/release.py
@@ -37,7 +38,7 @@ Run `om-struct help`: it is the full and current instruction.
 | Which classes make the model? | `om-struct model sale.order` |
 | What does a module depend on and add? | `om-struct module sale_stock` |
 | I know only a part of the name | `om-struct find warehouse` |
-| Is my module right? | `om-struct check my_module` |
+| Does my module use names that do not exist? | `om-struct check my_module` |
 
 Add `-m MODULE` with the module you are writing: the answer then has only what its `depends` really give. In the directory
 of a module that is the default.
@@ -49,7 +50,7 @@ of a module that is the default.
 2. If the answer says `put it into depends`, the name exists but the module does not see it. Add the dependency only if the
    task allows it, otherwise find another way.
 3. After every change run `om-struct check my_module` and read all of the report:
-   - **problems** are names that do not exist and overrides that do not fit: correct them;
+   - **problems** are names that do not exist and overrides that do not fit: open the line, make sure, then correct it;
    - **check by hand** are names that nothing in sight has, but the model is not evident: look at each one, names from an old
      version of Odoo hide here;
    - **not fully checked** means that a part was not read: remove the reason first.
