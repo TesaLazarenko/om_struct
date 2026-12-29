@@ -306,7 +306,7 @@ fields(model):
 
 ## 8. API для Rust
 
-Приклад є в [README](../README.md#rust), більші лежать в [examples/](../examples): `show` друкує модель, `dump` усе, що
+Приклад є в [README](../README.md#крейт-rust), більші лежать в [examples/](../examples): `show` друкує модель, `dump` усе, що
 бачить модуль, а `changed_signatures` шукає методи, чия сигнатура відрізняється від першого визначення.
 
 | Тип | Методи |

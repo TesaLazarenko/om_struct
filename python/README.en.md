@@ -2,9 +2,9 @@
 
 [Українська](README.md) | **English**
 
-The package tells which fields and methods an Odoo model has from the point of view of one module, with which
-arguments, who adds or overrides them and where that is written. Odoo is not started and no database is needed.
-What the library is and what it supports is described in the [main README](../README.en.md).
+The package tells which fields and methods an Odoo model has from the point of view of one module, with which arguments,
+who adds or overrides them and where that is written. Odoo is not started and no database is needed. What the library is
+and what it supports is described in the [main README](../README.en.md).
 
 If you need an answer in the terminal and not in your own code, take the [program `om-struct`](../cli/README.en.md): it
 answers the same questions with one command.
@@ -19,7 +19,8 @@ answers the same questions with one command.
 
 ## Installation
 
-Python 3.10 or newer is required. On Linux the command itself takes the ready package for your processor:
+Python 3.10 or newer is required. On Linux the command itself takes the ready package for your processor; run it in a
+virtual environment (`python3 -m venv venv && . venv/bin/activate`):
 
 ```bash
 pip install "https://github.com/TesaLazarenko/om_struct/releases/download/v0.4.0/om_struct-0.4.0-cp310-abi3-manylinux_2_17_$(uname -m).whl"
@@ -33,8 +34,8 @@ suits all versions of Python, so choose it by your system:
 | Linux, Intel or AMD | `manylinux_2_17_x86_64` |
 | Linux, ARM | `manylinux_2_17_aarch64` |
 
-On Alpine Linux and macOS the package has to be built, which needs [Rust](https://rustup.rs). From a clone of
-the repository:
+On Alpine Linux and macOS the package has to be built, which needs [Rust](https://rustup.rs). From a clone of the
+repository:
 
 ```bash
 pip install ./python
@@ -79,6 +80,8 @@ if order is not None:
 
 - `ABSENT`: there is no such name, using it is an error;
 - `UNKNOWN`: something that could define the name was not understood, and `gaps` say what.
+
+When `UNKNOWN` happens is described in the [main README](../README.en.md#three-answers-instead-of-two).
 
 ## Objects of the package
 
@@ -185,7 +188,8 @@ A whole trial plugin of mypy is in [tests/mypy_plugin.py](tests/mypy_plugin.py).
 ## Before you report a mistake
 
 **Look at `snapshot.problems` first.** Broken files, manifests that cannot be read and directories without modules are
-listed there and are not errors. A wrong path in the list of addons is one of them.
+listed there and are not errors. If the list of addons names a module itself and not the directory that holds it, that
+is there too. If a directory does not exist at all, `Project` raises `UnreadableDirectoryError` at once.
 
 **Do not trust `ABSENT` in a mixin.** An abstract model may use fields that only the models inheriting it have. The
 library answers for the model that you ask, so skip those with `ModelKind.ABSTRACT` or ask their heirs. The same goes

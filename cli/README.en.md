@@ -19,16 +19,17 @@ When it helps:
 A text search does not answer that: it does not know what your module depends on, which classes make up a model and in
 which order they are called.
 
+The [library](../README.en.md) gives the same answers to your own code in Python or Rust.
+
 - [Installation](#installation)
 - [Where Odoo and the modules are](#where-odoo-and-the-modules-are)
 - [Commands](#commands)
 - [Checking a module](#checking-a-module)
 - [For AI agents](#for-ai-agents)
-- [What the program does not do](#what-the-program-does-not-do)
 
 ## Installation
 
-The program is one file for Linux that works in any distribution. Releases have it from `v0.4.0` on.
+The program is one file for Linux that works in any distribution.
 
 The command itself takes the file for your processor, Intel/AMD (`x86_64`) or ARM (`aarch64`):
 
@@ -36,8 +37,11 @@ The command itself takes the file for your processor, Intel/AMD (`x86_64`) or AR
 curl -fL --create-dirs -o ~/.local/bin/om-struct "https://github.com/TesaLazarenko/om_struct/releases/latest/download/om-struct-linux-$(uname -m)" && chmod +x ~/.local/bin/om-struct
 ```
 
-The directory `~/.local/bin` has to be in `PATH`. To update the program, run the same command again; to remove it,
-delete the file. The checksums are in the release, in the file `om-struct-SHA256SUMS`.
+If the terminal says `command not found`, the directory `~/.local/bin` is not in `PATH` yet: log in again or run
+`export PATH="$HOME/.local/bin:$PATH"`.
+
+To update the program, run the same command again; to remove it, delete the file. The checksums are in the release, in
+the file `om-struct-SHA256SUMS`.
 
 You can build it yourself with [Rust](https://rustup.rs):
 
@@ -59,14 +63,17 @@ addons = ["addons"]
 | `odoo` | the directory that has `odoo/release.py`: a clone of the Odoo repository or `site-packages` |
 | `addons` | a list of directories that **hold** your modules, not the modules themselves. The modules of Odoo are added without it |
 
-Check that everything is found:
+Check that both Odoo and your module are found; the answer has its dependencies and models:
 
 ```bash
-om-struct model sale.order
+om-struct module my_module
 ```
 
 Relative paths start from this file, `~` is the home directory. The program looks for the file in the current directory
-and above. Instead of it or over it you can give `--odoo DIR` and `--addons DIR` (several times).
+and above.
+
+The same can be given in a command: `--odoo DIR` and `--addons DIR`. The option acts instead of the entry in the file,
+so for several directories repeat `--addons` for each of them.
 
 ## Commands
 
@@ -84,6 +91,7 @@ Name a model to get a list, or a field or a method to get everything about it.
 | `om-struct field --from sale_stock` | all fields that the module writes, in every model |
 | `om-struct find warehouse` | models, fields and methods with this text in the name |
 | `om-struct check my_module` | names that do not exist and overrides that do not fit |
+| `om-struct check` | the same for all your modules under the current directory, for example in CI |
 
 | Option | What it does |
 |---|---|
@@ -92,7 +100,7 @@ Name a model to get a list, or a field or a method to get everything about it.
 | `--code` | adds the code of the named fields and methods |
 | `--unchecked` | in `check`: shows also the other places that could not be checked |
 
-An example:
+An example for Odoo 19:
 
 ```bash
 om-struct method sale.order _action_confirm -m sale_stock
@@ -101,8 +109,8 @@ om-struct method sale.order _action_confirm -m sale_stock
 ```text
 sale.order._action_confirm(self), seen from sale_stock
 defined in, the first is called first:
-  sale_stock  /src/odoo/addons/sale_stock/models/sale_order.py:204-207
-  sale  /src/odoo/addons/sale/models/sale_order.py:1678-1679
+  sale_stock  /src/odoo/addons/sale_stock/models/sale_order.py:219-221
+  sale  /src/odoo/addons/sale/models/sale_order.py:1237-1241
 ```
 
 In lists `[sale_stock > sale]` means that `sale_stock` changes what is written in `sale`. An answer is never cut. If the
@@ -139,14 +147,16 @@ never checked: tests, names of arguments in overrides, views and data files
   method, and nothing has such a name. Often these are objects of third-party libraries, but names from an old version of
   Odoo hide here too. They do not change the exit code. In controllers and functions outside of models such places are
   not shown.
-- If a dependency is missing or a file could not be parsed, there is `not fully checked` with the reason instead of
-  "0 problems".
+- If a dependency is missing or a file could not be parsed, the answer starts with `not fully checked` and the reason. A
+  part of the problems is not visible then, so remove the reason first, for example add the directory with the missing
+  module to `addons`.
 
 When a method itself asks whether a name exists or a module is installed (`hasattr`, `'x' in self._fields`,
 `_get('stock').state`), `check` trusts it.
 
-"0 problems" does not mean that the module is right: `check` does not replace tests. In Odoo 17-20 itself it finds from
-97 to 133 problems per version. Mostly that is code that relies on a module outside of `depends`, and real mistakes.
+`check` reads the Python code of a module; run the tests of the module along with it. In Odoo 17-20 itself it finds from
+97 to 133 problems per version: mostly that is code that relies on a module outside of `depends`, but there are real
+mistakes too.
 
 ## For AI agents
 
@@ -163,7 +173,7 @@ skills two lines in `AGENTS.md` or `CLAUDE.md` are enough:
 ```text
 - `om-struct` shows what Odoo models consist of, as a module sees them through its depends. Ask it before you use or
   override a field or a method, instead of searching the sources; start with `om-struct help`.
-- After every change of a module run `om-struct check MODULE`. Look also at the names to check by hand.
+- After every change of Python code run `om-struct check MODULE`. Look also at the names to check by hand.
 ```
 
 The agent reads the whole instruction from `om-struct help`. In Claude Code add `Bash(om-struct *)` to
@@ -175,15 +185,6 @@ fast with the program, and a stronger one (Sonnet) about as fast as without it. 
 Another experiment: Haiku, a small module for Odoo 19 with two deliberate mistakes, 40 tasks in Python. Without the
 skill the agent did 14 of them in full, with the skill 36. The difference was the largest where it was asked about one
 thing: it noticed the second mistake nearby only when it ran the program.
-
-## What the program does not do
-
-- It does not read XML, JavaScript, access rights, data files and tests of modules.
-- It does not know which modules a database has installed.
-- It does not check types: that is the work of mypy.
-- It does not work on Windows; there are no ready files for macOS, and it was not checked there.
-
-For programs in Python and Rust there is a [library](../README.en.md) with the same answers.
 
 ## License
 

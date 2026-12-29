@@ -323,7 +323,7 @@ are evaluated.
 
 ## 8. API for Rust
 
-An example is in the [README](../README.en.md#rust), larger ones are in [examples/](../examples): `show` prints a model,
+An example is in the [README](../README.en.md#the-rust-crate), larger ones are in [examples/](../examples): `show` prints a model,
 `dump` prints everything that a module sees, and `changed_signatures` looks for methods whose signature differs from the
 first definition.
 

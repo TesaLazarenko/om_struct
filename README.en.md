@@ -23,18 +23,24 @@ The project has three parts. They give the same answers, only the way of asking 
 | **The Python package `om_struct`** | your own script, linter or plugin in Python | a ready package for Linux, Python 3.10+ | [python/README.en.md](python/README.en.md) |
 | **The Rust crate `om_struct`** | a tool in Rust | a dependency on this repository | [the section below](#the-rust-crate) |
 
-If you are not sure, start with the program: it needs no programming.
+Not sure where to start? Take the program: it answers at once, without a line of code.
 
 ## The program `om-struct`
 
-One command in the terminal instead of a search through the sources. It needs no Python, Rust or installed Odoo, only
-the sources of Odoo.
+One command in the terminal instead of a search through the sources. The sources of Odoo are all it needs.
 
 ```bash
 curl -fL --create-dirs -o ~/.local/bin/om-struct "https://github.com/TesaLazarenko/om_struct/releases/latest/download/om-struct-linux-$(uname -m)" && chmod +x ~/.local/bin/om-struct
 ```
 
-**Who defines a method and what is called first**, as seen from the module `sale_stock`:
+Then create a file `om-struct.toml` in the root of your project: where Odoo is and which directory holds your modules.
+
+```toml
+odoo = "../odoo"
+addons = ["addons"]
+```
+
+Now you can ask. **Who defines a method and what is called first**, as seen from the module `sale_stock`:
 
 ```bash
 om-struct method sale.order _action_confirm -m sale_stock
@@ -47,7 +53,8 @@ defined in, the first is called first:
   sale  /src/odoo/addons/sale/models/sale_order.py:1237-1241
 ```
 
-**Whether a module uses names that do not exist.** Handy after writing code and when moving to a new version of Odoo:
+**Whether all names in a module really exist.** Handy after writing code and when moving to a new version of Odoo. The
+answer gives the file, the line and similar names:
 
 ```bash
 om-struct check my_module
@@ -61,12 +68,12 @@ addons/my_module/models/sale.py:8  .product_uom: sale.order.line has no product_
 **For AI agents** there is a ready [skill](cli/README.en.md#for-ai-agents): the agent asks the program before it writes
 code and checks the module after a change instead of guessing the names of fields.
 
-Where the program looks for Odoo and your modules, all commands and settings are in the [guide for the
-program](cli/README.en.md).
+Installation, all commands and the check of a module are described in the [guide for the program](cli/README.en.md).
 
 ## The Python package
 
-Python 3.10 or newer is required. The command takes the ready package for your processor, Intel/AMD or ARM:
+The same for your own code in Python 3.10 or newer. The command takes the ready package for your processor, Intel/AMD or
+ARM; run it in a virtual environment:
 
 ```bash
 pip install "https://github.com/TesaLazarenko/om_struct/releases/download/v0.4.0/om_struct-0.4.0-cp310-abi3-manylinux_2_17_$(uname -m).whl"
@@ -87,11 +94,12 @@ for step in order.method("_prepare_invoice").definitions:
     print(step.owner.qualified_name, step.extent)  # the class, the file and the lines
 ```
 
-All objects, ready examples and building for other systems are in the [guide for Python](python/README.en.md).
+What `snapshot` and `view` are is shown [below](#how-the-library-is-arranged). All objects and ready examples are in the
+[guide for Python](python/README.en.md).
 
 ## The Rust crate
 
-The crate is not published on crates.io, so the dependency points to the repository:
+The dependency points to this repository:
 
 ```toml
 [dependencies]
@@ -125,7 +133,7 @@ fn main() -> Result<(), om_struct::Error> {
 
 ## How the library is arranged
 
-This is about both Python and Rust.
+The Python package and the Rust crate have the same objects:
 
 ```mermaid
 flowchart LR
@@ -137,7 +145,8 @@ flowchart LR
 ```
 
 The same `sale.order` differs from module to module, so a model is always asked for through the `View` of a certain
-module. `view_all()` shows all available modules together.
+module: it has the module itself and everything the module depends on. `view_all()` shows all available modules
+together.
 
 ## Three answers instead of two
 
@@ -152,17 +161,6 @@ To the question "is there such a field, method or model" the library gives one o
 The answer is "unknown" when a module from `depends` is missing, a file has a syntax error, code computes the name of a
 model, or the field may have been created in the database (`x_…`).
 
-## What `om_struct` does not do
-
-- It does not infer types of data: that is the work of mypy and similar tools.
-- It does not read XML, JavaScript and access rights.
-- It does not know which modules a database has installed: the view of a module is the module and its dependencies.
-- It does not see classes made inside functions or by `type(…)`.
-- It shows a signature as it is written; a decorator may change it.
-
-Rare forms of code that are read inexactly are listed in the
-[architecture](docs/architecture.en.md#11-known-limits).
-
 ## Why you can trust it
 
 The tests build the classes of the **real** Odoo 17-20 and compare them with the answers of the library: the order of
@@ -170,15 +168,14 @@ classes, fields, signatures of methods, parameters of fields and lines in files.
 OCA for 19.0. There are no differences apart from a few named exceptions; the numbers are in the
 [architecture](docs/architecture.en.md#3-how-it-is-checked).
 
-The comparison with the real Odoo and the tests of the Python package run on Linux. On macOS nothing is
-checked, Windows is not supported.
+The library, the package and the program are tested on Linux.
 
 ## Documentation
 
 | Document | What it covers |
 |---|---|
-| [Guide for Python](python/README.en.md) | objects of the package, examples, common mistakes |
 | [The program `om-struct`](cli/README.en.md) | installation, commands, checking a module, AI agents |
+| [Guide for Python](python/README.en.md) | objects of the package, examples, common mistakes |
 | [Architecture](docs/architecture.en.md) | the rules of Odoo that the library follows, the API for Rust, known limits |
 | [Comparison with the real Odoo](tests/oracle/README.en.md) | how to run the comparison yourself |
 
@@ -200,14 +197,14 @@ The package is rebuilt by itself after a change of the Rust code. The tests run 
 one, for debugging for example. The comparison with the `structure` command of Odoo is skipped until
 `OM_STRUCT_ODOO_SOURCES` names a directory with clones of Odoo.
 
-After a change of the rules by which the library reads code, and before a release, run the
-[comparison with the real Odoo](tests/oracle/README.en.md).
+After a change of the rules by which the library reads code, and before a release, run the [comparison with the real
+Odoo](tests/oracle/README.en.md).
 
 ### A new release
 
 1. Raise `version` in `Cargo.toml`, write the same version into the commands `pip install` of `README` and `python/README`
    in both languages (a test reminds of it) and commit the change together with `Cargo.lock`.
-2. Make a tag with the same version, for example `v0.3.3`, and push it.
+2. Make a tag with the same version, for example `v0.4.0`, and push it.
 
 GitHub Actions checks the code, builds the Python packages and the program `om-struct` for Linux, runs the tests on them
 and adds them to a new release with the explanation from `.github/release-notes.md` which file is for whom. If anything
@@ -216,5 +213,5 @@ fails, there is no release. To try the build without a release, open the tab Act
 ## License
 
 [Apache-2.0](LICENSE). Licenses of third-party crates that are part of a ready package are gathered in
-[LICENSE-THIRD-PARTY](python/LICENSE-THIRD-PARTY), and of those that are part of the program in
-[a file of the same kind](cli/LICENSE-THIRD-PARTY) beside it.
+[LICENSE-THIRD-PARTY](python/LICENSE-THIRD-PARTY), and of those that are part of the program in [a file of the same
+kind](cli/LICENSE-THIRD-PARTY) beside it.
