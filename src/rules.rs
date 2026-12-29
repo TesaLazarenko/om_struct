@@ -56,16 +56,15 @@ pub(crate) struct WrittenModel<'c> {
 }
 
 impl Version {
+    /// Every supported version, the oldest first.
+    pub(crate) const ALL: [Self; 4] = [Self::V17, Self::V18, Self::V19, Self::V20];
+
     /// The version by its series: `18.0`.
     #[must_use]
     pub fn from_series(series: &str) -> Option<Self> {
-        match series {
-            "17.0" => Some(Self::V17),
-            "18.0" => Some(Self::V18),
-            "19.0" => Some(Self::V19),
-            "20.0" => Some(Self::V20),
-            _ => None,
-        }
+        Self::ALL
+            .into_iter()
+            .find(|version| version.series() == series)
     }
 
     /// The series as Odoo writes it: `18.0`.
@@ -129,6 +128,9 @@ impl Version {
             "odoo.models.BaseModel"
         }
     }
+
+    /// The module of Odoo whose functions build models; a module that assigns into it changes them.
+    pub(crate) const MODEL_CLASSES: &'static str = "odoo.orm.model_classes";
 
     /// The dotted name of the class that every field inherits from.
     pub(crate) fn base_field(self) -> &'static str {

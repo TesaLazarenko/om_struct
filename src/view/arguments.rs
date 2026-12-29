@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 
 use super::refs::{FieldRef, ModelRef};
 use super::selection::{merged_ondelete, merged_selection};
+use crate::field_parameters::{FLAGS, IMPLIED, SET_BY_ODOO, TAKEN_FROM_TARGET};
 use crate::member::FieldFacts;
 use crate::snapshot::ModelName;
 use crate::text::Name;
@@ -17,52 +18,12 @@ use crate::value::Value;
 
 /// Parameters that may have a value although no definition passes them.
 static ALWAYS_ASKED: LazyLock<Vec<Name>> = LazyLock::new(|| {
-    let names = FLAGS.iter().chain(&DERIVED).chain(&IMPLIED);
+    let names = FLAGS.iter().chain(&SET_BY_ODOO).chain(&IMPLIED);
     names.copied().map(Name::from).collect()
 });
 
-/// Parameters that have a value because of other parameters or fields.
-const IMPLIED: [&str; 6] = [
-    "aggregator",
-    "currency_field",
-    "sanitize_attributes",
-    "sanitize_conditional_comments",
-    "sanitize_output_method",
-    "sanitize_tags",
-];
-
-/// Parameters of a field that always have a value, at least the one of the field class.
-pub(super) const FLAGS: [&str; 5] = ["store", "readonly", "required", "copy", "company_dependent"];
-
 /// More steps through related fields are taken for a loop.
 const MAX_STEPS: u32 = 500;
-
-/// Parameters that a related field takes from its target unless it has its own.
-const TAKEN_FROM_TARGET: [&str; 20] = [
-    "string",
-    "help",
-    "groups",
-    "aggregator",
-    "group_operator",
-    "comodel_name",
-    "selection",
-    "context",
-    "domain",
-    "translate",
-    "digits",
-    "size",
-    "trim",
-    "sanitize",
-    "sanitize_tags",
-    "sanitize_attributes",
-    "sanitize_style",
-    "strip_style",
-    "strip_classes",
-    "model_field",
-];
-
-/// Parameters that a field always has: Odoo derives them when nobody passes them.
-const DERIVED: [&str; 3] = ["related", "delegate", "ondelete"];
 
 impl<'v> FieldRef<'v> {
     /// The parameter after all definitions are merged, with what Odoo adds to computed, related

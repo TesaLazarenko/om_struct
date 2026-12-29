@@ -6,6 +6,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::rules::Version;
 use crate::text::Name;
 
 /// Why a project or a view cannot be opened or a text cannot be read.
@@ -70,9 +71,10 @@ impl fmt::Display for Error {
                 )
             }
             Self::UnsupportedVersion { path, version } => {
+                let [first, .., last] = Version::ALL;
                 write!(
                     formatter,
-                    "{}: Odoo {version} is not supported, only 17.0 to 20.0",
+                    "{}: Odoo {version} is not supported, only {first} to {last}",
                     path.display()
                 )
             }

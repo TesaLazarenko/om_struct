@@ -7,11 +7,11 @@ use std::mem;
 
 use rustc_hash::FxHashSet;
 
-use super::arguments::FLAGS;
 use super::{Model, View};
 use crate::digest::Digest;
+use crate::field_parameters::FLAGS;
 use crate::gap::Gap;
-use crate::member::{FieldFacts, Member, MemberContent, MethodFacts};
+use crate::member::{Field, FieldFacts, Member, MemberContent, Method, MethodFacts};
 use crate::snapshot::{Class, ClassHandle};
 use crate::value::{Argument, Value};
 
@@ -110,21 +110,31 @@ fn add_field_class(digest: &mut Digest, class: &ClassHandle) {
 }
 
 fn add_field(digest: &mut Digest, field: &FieldFacts) {
-    digest.add(("field", &field.class().qualified_name, field.kind()));
-    digest.add(field.has_unpack());
-    add_arguments(digest, field.arguments());
+    let Field {
+        class,
+        kind,
+        arguments,
+        has_unpack,
+    } = field.parts();
+    digest.add(("field", &class.qualified_name, &**kind));
+    digest.add(has_unpack);
+    add_arguments(digest, arguments);
 }
 
 fn add_method(digest: &mut Digest, method: &MethodFacts) {
-    let signature = method.signature();
-    digest.add(("method", method.binding(), signature.returns()));
+    let Method {
+        binding,
+        signature,
+        decorators,
+    } = method.parts();
+    digest.add(("method", binding, signature.returns()));
     digest.add(signature.parameters().len());
     for parameter in signature.parameters() {
         digest.add((&parameter.name, parameter.kind, &parameter.annotation));
         add_optional(digest, parameter.default.as_ref());
     }
-    digest.add(method.decorators().len());
-    for decorator in method.decorators() {
+    digest.add(decorators.len());
+    for decorator in decorators {
         digest.add((&decorator.name, decorator.has_unpack));
         add_arguments(digest, &decorator.arguments);
     }

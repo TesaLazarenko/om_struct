@@ -136,10 +136,12 @@ impl<'v> ModelRef<'v> {
                 definition,
                 facts,
             }),
-            _ => MemberRef::Attribute(AttributeRef {
-                model: *self,
-                definition,
-            }),
+            MemberContent::Field(_) | MemberContent::Attribute => {
+                MemberRef::Attribute(AttributeRef {
+                    model: *self,
+                    definition,
+                })
+            }
         };
         Lookup::Found(member)
     }

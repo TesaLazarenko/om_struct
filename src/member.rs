@@ -62,10 +62,10 @@ pub struct Decorator {
 pub struct MethodFacts(Arc<Method>);
 
 #[derive(Debug, PartialEq)]
-struct Method {
-    binding: Binding,
-    signature: Signature,
-    decorators: Vec<Decorator>,
+pub(crate) struct Method {
+    pub(crate) binding: Binding,
+    pub(crate) signature: Signature,
+    pub(crate) decorators: Vec<Decorator>,
 }
 
 impl MethodFacts {
@@ -75,6 +75,10 @@ impl MethodFacts {
             signature,
             decorators,
         }))
+    }
+
+    pub(crate) fn parts(&self) -> &Method {
+        &self.0
     }
 
     /// How the method is bound.
@@ -101,11 +105,11 @@ impl MethodFacts {
 pub struct FieldFacts(Arc<Field>);
 
 #[derive(Debug)]
-struct Field {
-    class: ClassHandle,
-    kind: Name,
-    arguments: Arc<[Argument]>,
-    has_unpack: bool,
+pub(crate) struct Field {
+    pub(crate) class: ClassHandle,
+    pub(crate) kind: Name,
+    pub(crate) arguments: Arc<[Argument]>,
+    pub(crate) has_unpack: bool,
 }
 
 impl FieldFacts {
@@ -121,6 +125,10 @@ impl FieldFacts {
             arguments,
             has_unpack,
         }))
+    }
+
+    pub(crate) fn parts(&self) -> &Field {
+        &self.0
     }
 
     /// The class of the field.

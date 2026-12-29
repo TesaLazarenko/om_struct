@@ -164,7 +164,15 @@ impl Gap {
             Self::UnavailableModule { module, .. } | Self::PatchedRegistry { module, .. } => {
                 Some(module)
             }
-            _ => None,
+            Self::UnreadableFile { .. }
+            | Self::DynamicModel { .. }
+            | Self::UnresolvedBase { .. }
+            | Self::RuntimeMembers { .. }
+            | Self::ComputedMember { .. }
+            | Self::MissingParent { .. }
+            | Self::InheritanceConflict { .. }
+            | Self::AbstractModelField { .. }
+            | Self::DatabaseName { .. } => None,
         }
     }
 
@@ -173,7 +181,15 @@ impl Gap {
     pub fn path(&self) -> Option<&Path> {
         match self {
             Self::UnreadableFile { path, .. } | Self::PatchedRegistry { path, .. } => Some(path),
-            _ => None,
+            Self::UnavailableModule { .. }
+            | Self::DynamicModel { .. }
+            | Self::UnresolvedBase { .. }
+            | Self::RuntimeMembers { .. }
+            | Self::ComputedMember { .. }
+            | Self::MissingParent { .. }
+            | Self::InheritanceConflict { .. }
+            | Self::AbstractModelField { .. }
+            | Self::DatabaseName { .. } => None,
         }
     }
 
@@ -182,7 +198,16 @@ impl Gap {
     pub fn line(&self) -> Option<u32> {
         match self {
             Self::UnreadableFile { line, .. } => Some(*line),
-            _ => None,
+            Self::UnavailableModule { .. }
+            | Self::PatchedRegistry { .. }
+            | Self::DynamicModel { .. }
+            | Self::UnresolvedBase { .. }
+            | Self::RuntimeMembers { .. }
+            | Self::ComputedMember { .. }
+            | Self::MissingParent { .. }
+            | Self::InheritanceConflict { .. }
+            | Self::AbstractModelField { .. }
+            | Self::DatabaseName { .. } => None,
         }
     }
 }

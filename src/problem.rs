@@ -103,7 +103,9 @@ impl Problem {
             Self::UnreadableManifest { line, .. } | Self::UnreadableFile { line, .. } => {
                 Some(*line)
             }
-            _ => None,
+            Self::DuplicateModule { .. }
+            | Self::NoModules { .. }
+            | Self::UnavailableModule { .. } => None,
         }
     }
 }

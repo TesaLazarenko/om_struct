@@ -13,6 +13,7 @@
 mod c3;
 mod digest;
 mod error;
+mod field_parameters;
 mod file_cache;
 mod gap;
 mod lookup;

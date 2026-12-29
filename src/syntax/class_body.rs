@@ -16,13 +16,14 @@ use super::known_values::KnownValues;
 use super::name_changes::NameChanges;
 use super::source_text::SourceText;
 use super::statements::{assigned, branches, items};
+use crate::field_parameters::FLAGS;
 use crate::member::{Binding, Decorator, MethodFacts};
 use crate::signature::{Parameter, ParameterKind, Signature};
 use crate::text::{Name, Place};
 use crate::value::Value;
 
 /// Attributes that decide which model a class builds, and defaults of field classes.
-const KEPT_ATTRIBUTES: [&str; 14] = [
+const KEPT_ATTRIBUTES: [&str; 9] = [
     "_name",
     "_inherit",
     "_inherits",
@@ -32,11 +33,6 @@ const KEPT_ATTRIBUTES: [&str; 14] = [
     "_log_access",
     "_register",
     "type",
-    "store",
-    "readonly",
-    "required",
-    "copy",
-    "company_dependent",
 ];
 
 pub(super) fn class_facts(
@@ -60,6 +56,7 @@ pub(super) fn class_facts(
     let mut names = body.known.into_values();
     let attributes = KEPT_ATTRIBUTES
         .into_iter()
+        .chain(FLAGS)
         .filter_map(|name| names.remove_entry(name))
         .collect();
     ClassFacts {

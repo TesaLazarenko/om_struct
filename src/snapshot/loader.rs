@@ -17,7 +17,7 @@ use crate::file_cache::{FileCache, Stamp};
 use crate::member::FieldFacts;
 use crate::project::Layout;
 use crate::python_files::python_files;
-use crate::rules::ImplicitField;
+use crate::rules::{ImplicitField, Version};
 use crate::syntax::{Breakage, Condition, FileFacts, Shared, Statement, Step, mentioned_models};
 use crate::text::Name;
 use crate::value::{MAX_WEIGHT, Value};
@@ -693,7 +693,7 @@ impl<'l> Loader<'l> {
         let changes_models = match self.lookup(&file.dotted, owner) {
             Some(Target::Module(path)) => {
                 let is_check = name.is_some_and(|name| name.starts_with("_check"));
-                &*path == "odoo.orm.model_classes" && !is_check
+                &*path == Version::MODEL_CLASSES && !is_check
             }
             Some(Target::Class(class)) if class.module.is_some() => {
                 if let Some(frame) = self.running.last_mut() {
