@@ -328,3 +328,34 @@ fn a_folder_that_a_star_takes_only_while_someone_imports_it() {
     assert_eq!(confirm(&next(&project, &sources)), with);
     assert_ne!(with, "found");
 }
+
+#[test]
+fn a_field_that_odoo_adds_keeps_the_class_it_had_before_a_replacement() {
+    let init = "from odoo import models\n\nclass Before(models.Model):\n    _name = 'before'\n\n\
+                from . import patch\nfrom . import after\n";
+    let after = "from odoo import models\n\nclass After(models.Model):\n    _name = 'order'\n";
+    let sources = Sources::new("18.0")
+        .module("order", &["base"], "")
+        .file("addons/order/__init__.py", init)
+        .file(
+            "addons/order/patch.py",
+            "from odoo import fields\n\nclass Label(fields.Char):\n    type = 'patched'\n\n\
+             fields.Char = Label\n",
+        )
+        .file("addons/order/after.py", after);
+    let project = sources.project();
+    let kinds = |view: &View| {
+        ["before", "order"].map(|name| {
+            let Lookup::Found(field) = model(view, name).field("display_name") else {
+                panic!("no field");
+            };
+            field.kind().to_owned()
+        })
+    };
+    let expected = ["char", "patched"];
+    assert_eq!(kinds(&project.snapshot().view("order").unwrap()), expected);
+    let sources = sources
+        .file("addons/order/__init__.py", &format!("{init}size = 1\n"))
+        .file("addons/order/after.py", &format!("{after}    size = 1\n"));
+    assert_eq!(kinds(&next(&project, &sources)), expected);
+}

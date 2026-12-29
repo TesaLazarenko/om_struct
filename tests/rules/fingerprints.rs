@@ -50,11 +50,18 @@ fn structure_notices_every_visible_change() {
         ("Integer", "Char"),
         ("help='Size'", "help='Count'"),
         ("help='Size'", "string='Size'"),
+        ("help='Size'", "help='Size', **OPTIONS"),
+        ("force=False", "forced=False"),
+        ("force=False):", "force=False) -> int:"),
         ("force=False", "force=True"),
         ("force=False", "force: bool = False"),
         ("(self, force=False)", "(self, *, force=False)"),
         ("    def confirm", "    @api.model\n    def confirm"),
         ("    def confirm", "    @api.depends()\n    def confirm"),
+        (
+            "    def confirm",
+            "    @api.depends('size')\n    def confirm",
+        ),
         (
             "    def confirm",
             "    @api.depends(*DAYS)\n    def confirm",
@@ -70,6 +77,41 @@ fn structure_notices_every_visible_change() {
         assert!(!seen.contains(&changed), "{old} -> {new}");
         seen.push(changed);
     }
+}
+
+#[test]
+fn structure_notices_every_kind_of_value() {
+    let values = [
+        "None", "False", "True", "0", "1", "1.0", "1.5", "'1'", "[]", "()", "{}", "[1]", "[2]",
+        "(1,)", "{1: 1}", "{1: 2}", "{2: 1}",
+    ];
+    let mut seen = Vec::new();
+    for value in values {
+        let found = structure(&ORDER.replace("'Size'", value));
+        assert!(!seen.contains(&found), "{value}");
+        seen.push(found);
+    }
+}
+
+#[test]
+fn structure_notices_an_attribute_that_may_be_a_field() {
+    let attribute = format!("{ORDER}\n    made = 1\n");
+    let computed = attribute.replace("made = 1", "made = make()");
+    assert_ne!(structure(&attribute), structure(&computed));
+}
+
+#[test]
+fn structure_notices_the_kind_of_a_class_of_fields() {
+    let text = "
+class Price(fields.Field):
+    type = 'integer'
+
+class Order(models.Model):
+    _name = 'order'
+    price = Price()
+";
+    let changed = text.replace("'integer'", "'char'");
+    assert_ne!(structure(text), structure(&changed));
 }
 
 #[test]
@@ -101,8 +143,10 @@ class Order(models.Model):
 ";
     let base = text.replace("Price(fields.Integer)", "Price(Amount)");
     let attribute = text.replace("    pass", "    tracking = None");
+    let other = text.replace("    pass", "    trackers = None");
     assert_ne!(structure(text), structure(&base));
     assert_ne!(structure(text), structure(&attribute));
+    assert_ne!(structure(&other), structure(&attribute));
 }
 
 #[test]
@@ -116,6 +160,18 @@ fn structure_notices_dependencies() {
             .fingerprint()
     };
     assert_ne!(fingerprint("base"), fingerprint("lone"));
+}
+
+#[test]
+fn structure_notices_that_a_module_installs_itself() {
+    let fingerprint = |manifest: &str| {
+        let sources = sources().manifest("lone", manifest);
+        sources.view("lone").fingerprint()
+    };
+    assert_ne!(
+        fingerprint("{'depends': ['base']}"),
+        fingerprint("{'depends': ['base'], 'auto_install': True}")
+    );
 }
 
 #[test]
