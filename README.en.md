@@ -15,7 +15,8 @@ and tells what comes out of them:
 Inheritance follows the rules of Odoo (`_inherit`, `_inherits`, the order of loading modules). The library suits
 linters, mypy plugins, editors, checks in CI and documentation generators.
 
-Odoo 17.0, 18.0, 19.0 and 20.0 are supported. There is a crate for Rust and a package for Python.
+Odoo 17.0, 18.0, 19.0 and 20.0 are supported. There is a crate for Rust, a package for Python and a program for the
+terminal, [`om-struct`](cli/README.en.md).
 
 ## Quick start
 
@@ -50,6 +51,17 @@ The first line is the definition that is called. Each next one is reached throug
 | `--source` | also print the code of every definition |
 | model | for example `sale.order`. Without it the models are listed |
 | field or method | without it all classes, fields and methods of the model are printed |
+
+## The program `om-struct`
+
+It answers the same questions in the terminal and checks whether a module uses names that do not exist. It is one file
+for Linux, handy both for people and for AI agents:
+
+```bash
+om-struct check my_module
+```
+
+How to install and use it is described in the [guide for the program](cli/README.en.md).
 
 ## Python
 
@@ -164,6 +176,7 @@ checked, Windows is not supported.
 | Document | What it covers |
 |---|---|
 | [Guide for Python](python/README.en.md) | objects of the package, examples, common mistakes |
+| [The program `om-struct`](cli/README.en.md) | installation, commands, checking a module, AI agents |
 | [Architecture](docs/architecture.en.md) | the rules of Odoo that the library follows, the API for Rust, known limits |
 | [Comparison with the real Odoo](tests/oracle/README.en.md) | how to run the comparison yourself |
 
@@ -193,11 +206,12 @@ After a change of the rules by which the library reads code, and before a releas
 1. Raise `version` in `Cargo.toml` and commit it together with `Cargo.lock`.
 2. Make a tag with the same version, for example `v0.3.3`, and push it.
 
-GitHub Actions checks the code, builds the Python packages for Linux, runs the tests on them and adds them to a new
-release. If anything fails, there is no release. To try the build without a release, open the tab Actions: Release → Run
-workflow.
+GitHub Actions checks the code, builds the Python packages and the program `om-struct` for Linux, runs the tests on
+them and adds them to a new release. If anything fails, there is no release. To try the build without a release, open
+the tab Actions: Release → Run workflow.
 
 ## License
 
 [Apache-2.0](LICENSE). Licenses of third-party crates that are part of a ready package are gathered in
-[LICENSE-THIRD-PARTY](python/LICENSE-THIRD-PARTY).
+[LICENSE-THIRD-PARTY](python/LICENSE-THIRD-PARTY), and of those that are part of the program in
+[a file of the same kind](cli/LICENSE-THIRD-PARTY) beside it.

@@ -14,7 +14,7 @@ import pytest
 from conftest import Sources
 
 ROOT = Path(__file__).parents[2]
-DOCUMENTS = ["README", "python/README", "docs/architecture", "tests/oracle/README"]
+DOCUMENTS = ["README", "cli/README", "python/README", "docs/architecture", "tests/oracle/README"]
 MODELS = """
 from odoo import fields, models
 

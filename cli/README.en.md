@@ -1,0 +1,167 @@
+# om-struct
+
+[Українська](README.md) | **English**
+
+A program for the terminal that tells what Odoo models consist of: which fields and methods a model has, who added or
+overrides them, in which order `super()` works and where it is written. It reads the sources alone, so Odoo, a database
+and Python are not needed. Odoo 17.0, 18.0, 19.0 and 20.0 are supported.
+
+It suits both people and AI agents that write modules. The command `check` finds names of fields, methods and models in
+a module that this version of Odoo does not have.
+
+- [Installation](#installation)
+- [Where Odoo and the modules are](#where-odoo-and-the-modules-are)
+- [Commands](#commands)
+- [Checking a module](#checking-a-module)
+- [For AI agents](#for-ai-agents)
+- [What the program does not do](#what-the-program-does-not-do)
+
+## Installation
+
+The program is one file for Linux that works in any distribution. Releases have it from `v0.4.0` on.
+
+Intel or AMD:
+
+```bash
+curl -fL --create-dirs -o ~/.local/bin/om-struct https://github.com/TesaLazarenko/om_struct/releases/latest/download/om-struct-linux-x86_64 && chmod +x ~/.local/bin/om-struct
+```
+
+ARM:
+
+```bash
+curl -fL --create-dirs -o ~/.local/bin/om-struct https://github.com/TesaLazarenko/om_struct/releases/latest/download/om-struct-linux-aarch64 && chmod +x ~/.local/bin/om-struct
+```
+
+The directory `~/.local/bin` has to be in `PATH`. To update the program, run the same command again; to remove it, delete
+the file. The checksums are in the release, in the file `om-struct-SHA256SUMS`.
+
+You can build it yourself with [Rust](https://rustup.rs):
+
+```bash
+cargo install --locked --git https://github.com/TesaLazarenko/om_struct.git om_struct_cli
+```
+
+## Where Odoo and the modules are
+
+Create a file `om-struct.toml` in the root of your project:
+
+```toml
+odoo = "../odoo"
+addons = ["addons"]
+```
+
+| Key | What to write |
+|---|---|
+| `odoo` | the directory that has `odoo/release.py`: a clone of the Odoo repository or `site-packages` |
+| `addons` | a list of directories that **hold** your modules, not the modules themselves. The modules of Odoo are added without it |
+
+Relative paths start from this file, `~` is the home directory. The program looks for the file in the current directory
+and above. Instead of it or over it you can give `--odoo DIR` and `--addons DIR` (several times).
+
+## Commands
+
+Name a model to get a list, or a field or a method to get everything about it.
+
+| Command | What it shows |
+|---|---|
+| `om-struct model sale.order` | the classes of the model in the order of `super()`, with files |
+| `om-struct field sale.order` | all fields, one per line |
+| `om-struct field sale.order partner_id` | the type, the final parameters and all definitions of a field |
+| `om-struct field sale.order partner_id.country_id.code` | the same at the end of a path; names the wrong step |
+| `om-struct method sale.order` | all methods, one per line |
+| `om-struct method sale.order write` | arguments, decorators and all definitions in the order of `super()` |
+| `om-struct module sale_stock` | what the module depends on and which models it adds or extends |
+| `om-struct field --from sale_stock` | all fields that the module writes, in every model |
+| `om-struct find warehouse` | models, fields and methods with this text in the name |
+| `om-struct check my_module` | names that do not exist and overrides that do not fit |
+
+| Option | What it does |
+|---|---|
+| `-m MODULE` | answers as this module sees the model: only the module and its dependencies. Without it that is the module of the current directory, or all modules when the directory is not in one |
+| `--from MODULE` | only what is written in this module |
+| `--code` | adds the code of the named fields and methods |
+| `--unchecked` | in `check`: shows also the other places that could not be checked |
+
+An example:
+
+```bash
+om-struct method sale.order _action_confirm -m sale_stock
+```
+
+```text
+sale.order._action_confirm(self), seen from sale_stock
+defined in, the first is called first:
+  sale_stock  /src/odoo/addons/sale_stock/models/sale_order.py:204-207
+  sale  /src/odoo/addons/sale/models/sale_order.py:1678-1679
+```
+
+In lists `[sale_stock > sale]` means that `sale_stock` changes what is written in `sale`. An answer is never cut. If the
+terminal cuts it, add `--from`, use `grep` or write it to a file.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | there is an answer, also "there is no such name" |
+| 1 | `check` found problems or could not check the module in full |
+| 2 | a wrong command or wrong settings, the explanation goes to stderr |
+
+The full help: `om-struct help`.
+
+## Checking a module
+
+```bash
+om-struct check my_module
+```
+
+```text
+my_module: 1 problem in 30 fields and methods, 1 name to check by hand
+addons/my_module/models/sale.py:38  .rounding: uom.uom has no rounding; similar: round
+check by hand, the model is not evident and nothing in sight has the name:
+addons/my_module/models/zone.py:21  user.groups_id; similar: group_id, group_ids
+not checked, the model is not evident but the name exists elsewhere: 2, listed by om-struct check my_module --unchecked
+never checked: names of arguments in overrides, views and data files
+```
+
+- **Problems** are names that really do not exist: in arguments of fields, decorators, code of methods, simple domains,
+  keys of `create` and `write`, and in `_order`, `_rec_name` and `_inherits`. Overrides that do not take the arguments of
+  the previous method and wrong calls of `super()` are here too. If another module adds the name, the answer says which.
+- **To check by hand** are places where the code does not show the model, for example when `user` is a parameter of a
+  method, and nothing has such a name. Often these are objects of third-party libraries, but names from an old version of
+  Odoo hide here too. They do not change the exit code.
+- If a dependency is missing or a file could not be parsed, there is `not fully checked` with the reason instead of
+  "0 problems".
+
+When a method itself asks whether a name exists or a module is installed (`hasattr`, `'x' in self._fields`,
+`_get('stock').state`), `check` trusts it.
+
+"0 problems" does not mean that the module is right: `check` does not replace tests. In Odoo 17-20 itself it finds from 94
+to 134 problems per version. Mostly that is code that relies on a module outside of `depends`, and real mistakes.
+
+## For AI agents
+
+Add this to `CLAUDE.md` or `AGENTS.md` of your project:
+
+```text
+- `om-struct` shows what Odoo models consist of, as a module sees them through its depends. Ask it before you use or
+  override a field or a method, instead of searching the sources; start with `om-struct help`.
+- After every change of a module run `om-struct check MODULE`. Look also at the names to check by hand.
+```
+
+The agent reads the whole instruction from `om-struct help`. In Claude Code add `Bash(om-struct *)` to
+`permissions.allow`, so that it does not ask for permission every time.
+
+In small experiments with Claude models on Odoo 20 a weaker model (Haiku) answered exact questions about models twice as
+fast with the program, and a stronger one (Sonnet) about as fast as without it. The answers were equally correct.
+
+## What the program does not do
+
+- It does not read XML, JavaScript, access rights and data files.
+- It does not know which modules a database has installed.
+- It does not check types: that is the work of mypy.
+- It does not work on Windows; there are no ready files for macOS, and it was not checked there.
+
+For programs in Python and Rust there is a [library](../README.en.md) with the same answers.
+
+## License
+
+[Apache-2.0](../LICENSE). `om-struct --licenses` prints the licenses of the code that is part of the ready file; they are
+also in [LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY).

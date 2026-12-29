@@ -25,12 +25,21 @@ pub(super) struct Bindings<'a> {
     /// Names that the code looks for with `hasattr`, `getattr` or `in`.
     pub(super) guarded: BTreeSet<&'a str>,
     pub(super) imported: BTreeSet<&'a str>,
+    /// `"name" in variable`: the variable and the name.
+    pub(super) guarded_in: BTreeSet<(&'a str, &'a str)>,
+    /// Modules that the code asks about before it uses what they add.
+    pub(super) optional: BTreeSet<&'a str>,
+    /// All texts; they may name modules when the code looks into `ir.module.module`.
+    texts: BTreeSet<&'a str>,
 }
 
 impl<'a> Bindings<'a> {
     pub(super) fn of(body: &'a [Stmt]) -> Self {
         let mut bindings = Self::default();
         bindings.visit_body(body);
+        if bindings.texts.contains("ir.module.module") {
+            bindings.optional.extend(&bindings.texts);
+        }
         bindings
     }
 
@@ -106,6 +115,33 @@ impl<'a> Bindings<'a> {
             let asked = call.arguments.args.get(1);
             self.guarded.extend(asked.and_then(string));
         }
+        let Some(method) = call.func.as_attribute_expr() else {
+            return;
+        };
+        let Some(asked) = call.arguments.args.first().and_then(string) else {
+            return;
+        };
+        match &*method.attr {
+            "get" if names_members(&method.value) => {
+                self.guarded.insert(asked);
+            }
+            "has_group" | "user_has_groups" => {
+                self.optional.extend(asked.split('.').next());
+            }
+            "module_installed" => {
+                self.optional.insert(asked);
+            }
+            "ref" => self.optional.extend(asked.strip_prefix("base.module_")),
+            _ => {}
+        }
+    }
+
+    fn compare(&mut self, name: &'a str, container: &'a Expr) {
+        if names_members(container) {
+            self.guarded.insert(name);
+        } else if let Expr::Name(variable) = container {
+            self.guarded_in.insert((&variable.id, name));
+        }
     }
 }
 
@@ -116,6 +152,9 @@ impl<'a> Visitor<'a> for Bindings<'a> {
                 self.bind_name(Some(&function.name));
                 let inner = Self::of(&function.body);
                 self.guarded.extend(inner.guarded);
+                self.guarded_in.extend(inner.guarded_in);
+                self.optional.extend(inner.optional);
+                self.texts.extend(inner.texts);
             }
             Stmt::ClassDef(class) => self.bind_name(Some(&class.name)),
             _ => {
@@ -146,12 +185,18 @@ impl<'a> Visitor<'a> for Bindings<'a> {
         match expression {
             Expr::Named(named) => self.bind(&named.target, Binding::Value(&named.value)),
             Expr::Call(call) => self.guard(call),
+            Expr::StringLiteral(text) => {
+                self.texts.insert(text.value.to_str());
+            }
+            Expr::Attribute(attribute) => {
+                self.optional.extend(attribute.attr.strip_prefix("module_"));
+            }
             Expr::Compare(compare) => {
                 if let ([left, right], [CmpOp::In | CmpOp::NotIn]) =
                     (&*compare.operands, &*compare.ops)
-                    && names_members(right)
+                    && let Some(name) = string(left)
                 {
-                    self.guarded.extend(string(left));
+                    self.compare(name, right);
                 }
             }
             _ => {}

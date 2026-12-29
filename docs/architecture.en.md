@@ -93,6 +93,7 @@ flowchart TD
     D --> E["View: a module with depends, order of inheritance, members"]
     E --> F["Rust crate"]
     E --> G["Python package"]
+    F --> H["Program om-struct"]
 ```
 
 | Layer | What it depends on | Time on Odoo 20 |
@@ -128,6 +129,9 @@ Borders between the layers:
   decides.
 - **Differences between versions are gathered in `rules`.** The rest of the code does not check the version.
 - **Types of ruff do not leave `syntax`.** This layer takes a text, not a path.
+- **The library does not read bodies of methods.** Only the command `check` of the program `om-struct` parses them,
+  because that needs a ready `View`. In the program only `cli/src/check/body/` and `cli/src/check/unloaded.rs` know
+  ruff.
 
 ## 5. Rules of Odoo
 
@@ -398,7 +402,7 @@ src/
   python_files.rs  # walks directories with files of Python
   digest.rs        # folds parts into a fingerprint
   c3.rs            # the C3 order
-  syntax/          # the only place that knows ruff: text -> FileFacts, manifest, values
+  syntax/          # the only place in the library that knows ruff: text -> FileFacts, manifest, values
   project/         # directories, manifests, version, order of modules, fingerprint of files
   rules.rs         # all differences between Odoo 17-20
   snapshot/        # reading in threads, following imports, updates after changes, definitions, their lines and text
@@ -409,6 +413,7 @@ tests/
   oracle/          # dump.py takes the structure from the real Odoo
   oracle.rs        # the comparison, run separately
 python/            # the binding: src/ (Rust), python/om_struct/ (the package), tests/
+cli/               # the program om-struct: src/ (a file per command, check/ with the rules), tests/
 ```
 
 | Dependency | What for |
@@ -418,6 +423,7 @@ python/            # the binding: src/ (Rust), python/om_struct/ (the package), 
 | `hashbrown` | the table of members, which keeps only numbers and no copies of names |
 | `memchr` | search for ends of lines |
 | `pyo3`, built by `maturin` | the binding, only in `python/` |
+| `toml` | the file `om-struct.toml`, only in `cli/` |
 
 What to mind when you change the code:
 
@@ -425,10 +431,11 @@ What to mind when you change the code:
 - **The version of Python has to be given to ruff explicitly.** The default one marks dozens of files of Odoo 20 as
   unsupported.
 - **A file is broken only by `errors()`.** `has_syntax_errors()` counts unsupported syntax too.
-- **`default-members` in the root `Cargo.toml` includes `python`,** otherwise `cargo clippy` and `cargo test` silently
-  skip the binding.
+- **`default-members` in the root `Cargo.toml` includes `python` and `cli`,** otherwise `cargo clippy` and `cargo test` silently
+  skip them.
 - **After a change of dependencies** update the licenses of third-party crates: in the directory `python` run
-  `cargo about generate --locked --fail -c about.toml about.hbs -o LICENSE-THIRD-PARTY`.
+  `cargo about generate --locked --fail -c about.toml about.hbs -o LICENSE-THIRD-PARTY`, and in the directory `cli` the
+  same with `-c ../python/about.toml`.
   The build of a release checks that the file is up to date.
 
 ## 10. Alternatives considered

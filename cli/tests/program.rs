@@ -94,12 +94,14 @@ fn problems(sources: Sources) -> Vec<String> {
         .collect()
 }
 
-/// The same for one class that extends `sale.order`.
+/// A class that extends `sale.order`.
+fn extension(body: &str) -> String {
+    format!("from odoo import api\nclass Mine(models.Model):\n    _inherit = 'sale.order'\n{body}")
+}
+
+/// The problems of one such class.
 fn problems_of(body: &str) -> Vec<String> {
-    let class = format!(
-        "from odoo import api\nclass Mine(models.Model):\n    _inherit = 'sale.order'\n{body}"
-    );
-    problems(shop().module("mine", &["sale"], &class))
+    problems(shop().module("mine", &["sale"], &extension(body)))
 }
 
 #[test]
@@ -502,6 +504,8 @@ fn the_program_prints_and_survives_a_closed_pipe() {
     assert!(child.wait().unwrap().success());
     let wrong = Command::new(program).arg("wrong").output().unwrap();
     assert_eq!(wrong.status.code(), Some(2));
+    assert_eq!(wrong.stdout, b"");
+    assert!(wrong.stderr.starts_with(b"error: no command wrong"));
 }
 
 const VISITS: &str = "
@@ -563,4 +567,54 @@ fn check_lists_the_other_unchecked_names_on_request() {
 fn unchecked_is_only_for_check() {
     let output = ask(&shop(), "model sale.order --unchecked");
     assert_eq!(output.code, 2, "{}", output.text);
+}
+
+#[test]
+fn check_trusts_a_method_that_asks_whether_a_module_is_there() {
+    let body = "
+    def by_module(self):
+        if self.env['ir.module.module']._get('stock').state == 'installed':
+            self.place
+
+    def by_group(self):
+        if self.env.user.has_group('stock.group_user'):
+            self.place
+
+    def by_setting(self):
+        if self.module_stock:
+            self.place
+
+    def by_field(self):
+        return self._fields.get('place') and self.place
+
+    def by_record(self):
+        for order in self:
+            if 'place' in order and order.place:
+                return True
+
+    def by_nothing(self):
+        self.place
+";
+    let sources = shop().module("mine", &["sale"], &extension(body));
+    let found = problems(sources);
+    let of_place: Vec<_> = found
+        .iter()
+        .filter(|text| text.contains(".place"))
+        .collect();
+    let expected = ".place: sale.order has no place; but stock adds it: put it into depends";
+    assert_eq!(of_place, [expected]);
+}
+
+#[test]
+fn licenses_of_everything_inside_are_printed() {
+    let text = answer(&shop(), "--licenses");
+    for part in [
+        "Copyright 2026 Taras Shabaranskyi",
+        "Apache License",
+        "- ruff_python_parser ",
+        "- toml ",
+        "GNU LESSER GENERAL PUBLIC LICENSE",
+    ] {
+        assert!(text.contains(part), "{part}");
+    }
 }

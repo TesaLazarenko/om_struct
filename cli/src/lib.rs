@@ -24,8 +24,18 @@ use self::perspective::Perspective;
 use self::settings::Settings;
 
 const HELP: &str = include_str!("help.txt");
+const LICENSES: &str = concat!(
+    include_str!("../../NOTICE"),
+    "\n",
+    include_str!("../../LICENSE"),
+    "\n",
+    include_str!("../LICENSE-THIRD-PARTY")
+);
 /// Terminals of agents may cut longer answers, so these start with their size.
 const LONG_ANSWER: usize = 10_000;
+
+/// The exit code when there is no answer.
+pub const WRONG_USAGE: u8 = 2;
 
 /// The answer of the program.
 #[derive(Debug)]
@@ -53,7 +63,7 @@ pub fn run(words: &[String], current: &Path, home: Option<&Path>) -> Output {
         Ok(output) => output,
         Err(Mistake(message)) => Output {
             text: format!("error: {message}\n"),
-            code: 2,
+            code: WRONG_USAGE,
         },
     }
 }
@@ -63,6 +73,7 @@ fn answer(words: &[String], current: &Path, home: Option<&Path>) -> Result<Outpu
     let answered = |text| Ok(Output { text, code: 0 });
     match request.command {
         Command::Help => return answered(HELP.to_owned()),
+        Command::Licenses => return answered(LICENSES.to_owned()),
         Command::Version => {
             return answered(format!("om-struct {}\n", env!("CARGO_PKG_VERSION")));
         }

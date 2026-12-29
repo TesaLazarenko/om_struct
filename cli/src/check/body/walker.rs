@@ -20,6 +20,7 @@ use super::bindings::{Bindings, string};
 use super::kinds::{Kind, Layer, Scope};
 use crate::check::signature::refusal;
 use crate::check::{Check, Subject, may_have_more};
+use crate::perspective::Optional;
 
 pub(super) struct Walker<'c, 'a, 'v> {
     check: &'c Check<'v>,
@@ -30,6 +31,9 @@ pub(super) struct Walker<'c, 'a, 'v> {
     /// The classes that `super()` reaches; `None` when their order is not known.
     reached: Option<Vec<Definition>>,
     guarded: BTreeSet<&'a str>,
+    guarded_in: BTreeSet<(&'a str, &'a str)>,
+    /// What the method uses only when a module is installed.
+    optional: Optional,
     /// How many `try` around the code catch a missing name.
     catching: usize,
 }
@@ -51,6 +55,8 @@ impl<'c, 'a, 'v> Walker<'c, 'a, 'v> {
             scope: Scope::new(&check.seen.view, subject),
             reached: order.map(|order| order.classes.into_iter().skip(1).collect()),
             guarded: BTreeSet::new(),
+            guarded_in: BTreeSet::new(),
+            optional: Optional::default(),
             catching: 0,
         }
     }
@@ -77,6 +83,10 @@ impl<'c, 'a, 'v> Walker<'c, 'a, 'v> {
         if let Some(problem) = problem {
             self.report(place, format!("{what}: {problem}"));
         }
+    }
+
+    fn is_optional(&self, name: &str) -> bool {
+        self.check.seen.is_optional(&self.optional, name)
     }
 
     /// Whether names of the model are worth checking.
@@ -129,6 +139,11 @@ impl<'c, 'a, 'v> Walker<'c, 'a, 'v> {
         let bindings = Bindings::of(&function.body);
         if is_method {
             self.guarded.clone_from(&bindings.guarded);
+            self.guarded_in.clone_from(&bindings.guarded_in);
+            self.optional = self
+                .check
+                .seen
+                .optional(&bindings.optional, &bindings.guarded);
         }
         self.scope.enter(&parameters, &bindings);
         self.visit_body(&function.body);
@@ -180,7 +195,10 @@ impl<'c, 'a, 'v> Walker<'c, 'a, 'v> {
 
     fn attribute(&self, attribute: &ExprAttribute) {
         let written = attribute.attr.as_str();
-        if self.guarded.contains(written) || is_of_python(written) {
+        let is_guarded = self.guarded.contains(written)
+            || matches!(&*attribute.value, Expr::Name(variable)
+                if self.guarded_in.contains(&(&*variable.id, written)));
+        if is_guarded || is_of_python(written) || self.is_optional(written) {
             return;
         }
         let name = mangled(written, self.subject.class.class_name());
@@ -293,6 +311,9 @@ impl<'c, 'a, 'v> Walker<'c, 'a, 'v> {
         let Some(key) = string(&subscript.slice).filter(|key| !self.guarded.contains(key)) else {
             return;
         };
+        if self.is_optional(key) {
+            return;
+        }
         let place = subscript.slice.start();
         match self.scope.kind(&subscript.value) {
             Some(Kind::Environment) => {

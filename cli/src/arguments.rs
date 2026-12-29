@@ -11,6 +11,7 @@ use crate::Mistake;
 pub(crate) enum Command {
     Help,
     Version,
+    Licenses,
     Model,
     Field,
     Method,
@@ -56,7 +57,7 @@ impl Command {
 
     fn usage(self) -> &'static str {
         match self {
-            Self::Help | Self::Version => "om-struct help",
+            Self::Help | Self::Version | Self::Licenses => "om-struct help",
             Self::Model => "om-struct model MODEL [-m MODULE] [--from MODULE]",
             Self::Field => "om-struct field MODEL [FIELD...] [-m MODULE] [--from MODULE] [--code]",
             Self::Method => {
@@ -103,6 +104,7 @@ impl Request {
             match flag {
                 "-h" | "--help" => return Ok(request.only(Command::Help)),
                 "-V" | "--version" => return Ok(request.only(Command::Version)),
+                "--licenses" => return Ok(request.only(Command::Licenses)),
                 "-m" | "--module" => request.module = Some(value()?),
                 "--from" => request.from = Some(value()?),
                 "--odoo" => request.odoo = Some(value()?.into()),
@@ -111,7 +113,7 @@ impl Request {
                 "--unchecked" => request.with_unchecked = true,
                 _ => {
                     return Err(Mistake(format!(
-                        "no option {flag}; there are -m, --from, --code, --unchecked, --odoo, --addons, --help and --version"
+                        "no option {flag}; there are -m, --from, --code, --unchecked, --odoo, --addons, --help, --version and --licenses"
                     )));
                 }
             }
@@ -162,7 +164,7 @@ impl Request {
         let (least, most) = match self.command {
             Command::Model | Command::Find => (1, 1),
             Command::Module => (0, 1),
-            Command::Help | Command::Version => (0, 0),
+            Command::Help | Command::Version | Command::Licenses => (0, 0),
             Command::Field | Command::Method | Command::Check => (0, usize::MAX),
         };
         if self.names.len() < least {

@@ -1,7 +1,8 @@
 # Copyright 2026 Taras Shabaranskyi
 # SPDX-License-Identifier: Apache-2.0
 
-# A tag such as v0.3.3 builds the Python package for Linux and puts the files into a release.
+# A tag such as v0.3.3 builds the Python package and the program om-struct for Linux and puts the
+# files into a release.
 # Started by hand, it only builds and tests: the files stay in the run and no release is made.
 name: Release
 
@@ -52,6 +53,9 @@ jobs:
         run: |
           cargo about generate --locked --fail -c about.toml about.hbs -o LICENSE-THIRD-PARTY
           git diff --exit-code LICENSE-THIRD-PARTY
+          cd ../cli
+          cargo about generate --locked --fail -c ../python/about.toml about.hbs -o LICENSE-THIRD-PARTY
+          git diff --exit-code LICENSE-THIRD-PARTY
 
   package:
     name: ${{ matrix.name }}
@@ -98,9 +102,44 @@ jobs:
           path: python/dist/*
           if-no-files-found: error
 
+  program:
+    name: program-${{ matrix.machine }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - machine: x86_64
+            runner: ubuntu-24.04
+          - machine: aarch64
+            runner: ubuntu-24.04-arm
+    env:
+      TARGET: ${{ matrix.machine }}-unknown-linux-gnu
+      FILE: om-struct-linux-${{ matrix.machine }}
+      # The C library is inside of the file, so it runs on any Linux.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install && rustup target add "$TARGET"
+      - run: cargo test --release --locked -p om_struct_cli --target "$TARGET"
+      - run: cargo build --release --locked -p om_struct_cli --target "$TARGET"
+      - name: The file runs where there is nothing else
+        run: |
+          mkdir dist
+          cp "target/$TARGET/release/om-struct" "dist/$FILE"
+          docker run --rm -v "$PWD/dist:/dist:ro" busybox:1.37 "/dist/$FILE" --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: program-${{ matrix.machine }}
+          path: dist/*
+          if-no-files-found: error
+
   release:
     if: github.ref_type == 'tag'
-    needs: [check, package]
+    needs: [check, package, program]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -110,6 +149,7 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - run: cd dist && sha256sum om-struct-linux-* > om-struct-SHA256SUMS
       - run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

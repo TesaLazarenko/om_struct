@@ -1,7 +1,8 @@
 #!/bin/sh
 # Copyright 2026 Taras Shabaranskyi
 # SPDX-License-Identifier: Apache-2.0
-# Dumps the structure that the real Odoo builds and compares the library with it.
+# Dumps the structure that the real Odoo builds and compares the library and
+# the program om-struct with it.
 # usage: tests/oracle/run.sh DIR_WITH_ODOO_VERSIONS   (17.0, 18.0, 19.0 and 20.0 inside)
 set -eu
 sources=$(cd "$1" && pwd)
@@ -24,4 +25,4 @@ dump 20.0 20.0 & fourth=$!
 failed=0
 for job in $first $second $third $fourth; do wait "$job" || failed=1; done
 [ "$failed" = 0 ]
-OM_STRUCT_ODOO_SOURCES=$sources cargo test --profile quick --test oracle odoo_ -- --ignored
+OM_STRUCT_ODOO_SOURCES=$sources cargo test --profile quick --workspace --test oracle --test odoo odoo_ -- --ignored

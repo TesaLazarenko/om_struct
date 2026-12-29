@@ -43,6 +43,15 @@ pub(crate) struct Perspective<'s> {
     of_every_model: BTreeSet<String>,
 }
 
+/// What a method may use although its module does not depend on it.
+#[derive(Default)]
+pub(crate) struct Optional {
+    /// Modules out of sight that the method asks about, with everything they depend on.
+    modules: BTreeSet<String>,
+    /// It asks about a name that no module on the disk adds.
+    has_unknown: bool,
+}
+
 /// Why a name is not there and what to do.
 pub(crate) enum Hint {
     /// These modules add it and can be put into `depends`.
@@ -203,6 +212,46 @@ impl<'s> Perspective<'s> {
     pub(crate) fn is_of_every_model(&self, class: &DefinitionRef<'_>) -> bool {
         is_of(class, "base")
             || class.module().is_none() && self.of_every_model.contains(class.class_name())
+    }
+
+    /// What a method that asks about these modules and names may use.
+    pub(crate) fn optional(&self, modules: &BTreeSet<&str>, names: &BTreeSet<&str>) -> Optional {
+        let writers = self.sources.writers();
+        let strange = names.iter().filter(|name| !self.names().contains(**name));
+        let mut asked: BTreeSet<&str> = modules.clone();
+        let mut has_unknown = false;
+        for name in strange {
+            match writers.get(*name) {
+                Some(adders) => asked.extend(adders.iter().map(String::as_str)),
+                None => has_unknown = true,
+            }
+        }
+        let out_of_sight = asked.into_iter().filter(|module| !self.sees(module));
+        let closures = out_of_sight.flat_map(|module| self.sources.closure(module));
+        Optional {
+            modules: closures
+                .filter(|module| !self.sees(module))
+                .map(str::to_owned)
+                .collect(),
+            has_unknown,
+        }
+    }
+
+    /// Whether one of the optional modules adds the member or the model.
+    pub(crate) fn is_optional(&self, optional: &Optional, name: &str) -> bool {
+        if optional.modules.is_empty() && !optional.has_unknown {
+            return false;
+        }
+        if let Some(adders) = self.sources.writers().get(name) {
+            return !adders.is_disjoint(&optional.modules);
+        }
+        match self.sources.everything().model(name).found() {
+            Some(model) => model
+                .linearization()
+                .filter_map(|class| class.module())
+                .any(|module| optional.modules.contains(module.name())),
+            None => optional.has_unknown,
+        }
     }
 
     /// What is known about a name when its model is not.

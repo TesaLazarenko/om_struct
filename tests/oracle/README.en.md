@@ -3,7 +3,8 @@
 [Українська](README.md) | **English**
 
 `dump.py` imports the real Odoo, builds the classes of models without a database and writes the result to files.
-`tests/oracle.rs` compares the answers of the library with them. The files are not kept in the repository: they are in
+`tests/oracle.rs` compares the answers of the library with them. `cli/tests/odoo.rs` checks the program `om-struct` over
+the same sources: whether its lists are complete and whether `check` finds no more problems in Odoo itself. The files are not kept in the repository: they are in
 `target/oracle/`. What is compared and with which result is described in the
 [architecture](../../docs/architecture.en.md#3-how-it-is-checked).
 
@@ -25,7 +26,7 @@ The tests are built with the profile `quick` of the root `Cargo.toml`: optimised
 of the code. Only the tests, when the files are already there:
 
 ```bash
-OM_STRUCT_ODOO_SOURCES=/path/to/sources cargo test --profile quick --test oracle odoo_ -- --ignored
+OM_STRUCT_ODOO_SOURCES=/path/to/sources cargo test --profile quick --workspace --test oracle --test odoo odoo_ -- --ignored
 ```
 
 A comparison also fails when noticeably less was compared than usual, or noticeably more was skipped: the limits are at
