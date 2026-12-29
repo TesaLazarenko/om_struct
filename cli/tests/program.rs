@@ -76,14 +76,17 @@ fn answer(sources: &Sources, words: &str) -> String {
     output.text
 }
 
-/// What `check` says about the module `mine`, without its first and last lines.
+/// The problems that `check` finds in the module `mine`, without the names to check by hand.
 #[cfg(test)]
 fn problems(sources: Sources) -> Vec<String> {
     let sources = sources.file("om-struct.toml", "odoo = 'odoo'\naddons = ['addons']\n");
     let output = ask(&sources, "check mine");
-    let mut lines: Vec<_> = output.text.lines().map(str::to_owned).collect();
-    lines.remove(0);
-    lines.pop();
+    let is_problem = |line: &&str| {
+        let ends = ["check by hand", "not checked", "never checked"];
+        !ends.iter().any(|end| line.starts_with(end))
+    };
+    let lines = output.text.lines().skip(1).take_while(is_problem);
+    let lines: Vec<_> = lines.collect();
     assert_eq!(output.code, u8::from(!lines.is_empty()), "{}", output.text);
     lines
         .iter()
@@ -499,4 +502,65 @@ fn the_program_prints_and_survives_a_closed_pipe() {
     assert!(child.wait().unwrap().success());
     let wrong = Command::new(program).arg("wrong").output().unwrap();
     assert_eq!(wrong.status.code(), Some(2));
+}
+
+const VISITS: &str = "
+class Visit(models.Model):
+    _name = 'visit'
+
+    place = fields.Char()
+
+    def known(self, order, text):
+        order.partner_id
+        text.strip()
+        text.helper()
+
+    def old(self, order):
+        order.partner_ids.mapped('places')
+        order.write({'plase': 1})
+
+
+class Helper:
+    def helper(self):
+        pass
+";
+
+#[test]
+fn check_lists_names_that_nothing_has_when_the_model_is_not_evident() {
+    let sources = shop().module("mine", &["sale"], VISITS);
+    let output = ask(&sources, "check mine");
+    assert_eq!(output.code, 0, "{}", output.text);
+    let text = output.text;
+    assert!(
+        text.starts_with("mine: 0 problems in 3 fields and methods, 3 names to check by hand\n"),
+        "{text}"
+    );
+    for line in [
+        ":14  order.partner_ids; similar: partner_id",
+        ":14  order.partner_ids.mapped('places'); similar: place",
+        ":15  order.write('plase'); similar: place",
+    ] {
+        assert!(text.contains(line), "{line} in {text}");
+    }
+    assert!(!text.contains("text.strip"), "{text}");
+}
+
+#[test]
+fn check_lists_the_other_unchecked_names_on_request() {
+    let sources = shop().module("mine", &["sale"], VISITS);
+    let short = answer(&sources, "check mine");
+    assert!(
+        short.contains("om-struct check mine --unchecked"),
+        "{short}"
+    );
+    assert!(!short.contains("  order.partner_id\n"), "{short}");
+    let full = answer(&sources, "check mine --unchecked");
+    assert!(full.contains(":9  order.partner_id\n"), "{full}");
+    assert!(full.contains(":11  text.helper\n"), "{full}");
+}
+
+#[test]
+fn unchecked_is_only_for_check() {
+    let output = ask(&shop(), "model sale.order --unchecked");
+    assert_eq!(output.code, 2, "{}", output.text);
 }

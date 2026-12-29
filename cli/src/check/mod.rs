@@ -4,6 +4,7 @@
 //! `om-struct check`: names that do not exist and overrides that do not fit.
 
 mod body;
+mod doubts;
 mod fields;
 mod methods;
 mod signature;
@@ -18,12 +19,14 @@ use om_struct::{
     DefinitionRef, Gap, Lookup, MemberContent, ModelKind, ModelName, ModelRef, ModuleRef, Snapshot,
 };
 
+use self::doubts::{Doubt, Doubts};
 use crate::Mistake;
 use crate::arguments::Request;
 use crate::path::{Walk, walk};
 use crate::perspective::{Perspective, Sources};
 
-const NEVER_CHECKED: &str = "never checked: variables whose model is not evident, names of arguments in overrides, views and data files\n";
+const NEVER_CHECKED: &str =
+    "never checked: names of arguments in overrides, views and data files\n";
 
 /// One problem.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,6 +40,7 @@ struct Finding {
 struct Check<'v> {
     seen: &'v Perspective<'v>,
     findings: RefCell<Vec<Finding>>,
+    doubts: RefCell<Vec<Doubt>>,
 }
 
 /// A class of the module with its model.
@@ -64,7 +68,7 @@ pub(crate) fn answer(
     let mut code = 0;
     for module in modules {
         let seen = Perspective::of(Rc::clone(&sources), Some(module.name()))?;
-        let report = report(&seen, module);
+        let report = report(&seen, module, request.with_unchecked);
         if !report.is_clean {
             code = 1;
         }
@@ -95,10 +99,11 @@ struct Report {
     is_clean: bool,
 }
 
-fn report(seen: &Perspective<'_>, module: ModuleRef<'_>) -> Report {
+fn report(seen: &Perspective<'_>, module: ModuleRef<'_>, with_unchecked: bool) -> Report {
     let check = Check {
         seen,
         findings: RefCell::default(),
+        doubts: RefCell::default(),
     };
     let mut members = 0;
     for class in module.definitions() {
@@ -116,6 +121,8 @@ fn report(seen: &Perspective<'_>, module: ModuleRef<'_>) -> Report {
     let mut findings = check.findings.into_inner();
     findings.sort_unstable();
     findings.dedup();
+    let doubts = Doubts::new(seen, check.doubts.into_inner());
+    let by_hand = doubts.summary();
     let unchecked = unchecked(seen, module);
     let problems = match findings.len() {
         1 => "1 problem".to_owned(),
@@ -123,12 +130,12 @@ fn report(seen: &Perspective<'_>, module: ModuleRef<'_>) -> Report {
     };
     let mut text = if unchecked.is_empty() {
         format!(
-            "{}: {problems} in {members} fields and methods\n",
+            "{}: {problems} in {members} fields and methods{by_hand}\n",
             module.name()
         )
     } else {
         format!(
-            "{}: not fully checked, {problems} in the rest\n",
+            "{}: not fully checked, {problems} in the rest{by_hand}\n",
             module.name()
         )
     };
@@ -143,6 +150,7 @@ fn report(seen: &Perspective<'_>, module: ModuleRef<'_>) -> Report {
         } = finding;
         let _ = writeln!(text, "{}:{line}  {what}", seen.path(path));
     }
+    text += &doubts.text(seen, module.name(), with_unchecked);
     Report {
         text,
         is_clean: unchecked.is_empty() && findings.is_empty(),

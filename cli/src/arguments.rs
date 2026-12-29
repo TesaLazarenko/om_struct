@@ -30,6 +30,8 @@ pub(crate) struct Request {
     /// `--from`: whose code.
     pub(crate) from: Option<String>,
     pub(crate) with_code: bool,
+    /// `--unchecked`: list also what `check` could not check.
+    pub(crate) with_unchecked: bool,
     pub(crate) odoo: Option<PathBuf>,
     pub(crate) addons: Vec<PathBuf>,
 }
@@ -62,7 +64,7 @@ impl Command {
             }
             Self::Module => "om-struct module [MODULE]",
             Self::Find => "om-struct find TEXT [-m MODULE] [--from MODULE]",
-            Self::Check => "om-struct check [MODULE...]",
+            Self::Check => "om-struct check [MODULE...] [--unchecked]",
         }
     }
 }
@@ -75,6 +77,7 @@ impl Request {
             module: None,
             from: None,
             with_code: false,
+            with_unchecked: false,
             odoo: None,
             addons: Vec::new(),
         };
@@ -105,9 +108,10 @@ impl Request {
                 "--odoo" => request.odoo = Some(value()?.into()),
                 "--addons" => request.addons.push(value()?.into()),
                 "--code" => request.with_code = true,
+                "--unchecked" => request.with_unchecked = true,
                 _ => {
                     return Err(Mistake(format!(
-                        "no option {flag}; there are -m, --from, --code, --odoo, --addons, --help and --version"
+                        "no option {flag}; there are -m, --from, --code, --unchecked, --odoo, --addons, --help and --version"
                     )));
                 }
             }
@@ -129,6 +133,7 @@ impl Request {
         self.module.is_some()
             || self.from.is_some()
             || self.with_code
+            || self.with_unchecked
             || self.odoo.is_some()
             || !self.addons.is_empty()
     }
@@ -147,6 +152,9 @@ impl Request {
         }
         if self.with_code && !is_about_members {
             return wrong("--code is only for field and method");
+        }
+        if self.with_unchecked && self.command != Command::Check {
+            return wrong("--unchecked is only for check");
         }
         if is_about_members && self.names.is_empty() && self.from.is_none() {
             return wrong("name a model or --from MODULE");

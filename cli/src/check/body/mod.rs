@@ -15,7 +15,7 @@ use om_struct::ModuleRef;
 use ruff_python_ast::visitor::{Visitor, walk_stmt};
 use ruff_python_ast::{ModModule, PySourceType, PythonVersion, Stmt};
 use ruff_python_parser::{ParseOptions, Parsed, parse_unchecked, parse_unchecked_source};
-use ruff_text_size::{Ranged, TextSize};
+use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use self::walker::Walker;
 use super::{Check, Subject};
@@ -29,20 +29,30 @@ pub(super) fn parsed(text: &str) -> Parsed<ModModule> {
         .unwrap_or_else(|| parse_unchecked_source("", PySourceType::Python))
 }
 
-/// Offsets of line starts of a file.
-struct Lines(Vec<usize>);
+/// The text of a file with the places of its line breaks.
+struct Lines<'t> {
+    text: &'t str,
+    breaks: Vec<usize>,
+}
 
-impl Lines {
-    fn new(text: &str) -> Self {
+impl<'t> Lines<'t> {
+    fn new(text: &'t str) -> Self {
         let breaks = text.bytes().enumerate().filter(|(_, byte)| *byte == b'\n');
-        Self(breaks.map(|(position, _)| position).collect())
+        let breaks = breaks.map(|(position, _)| position).collect();
+        Self { text, breaks }
     }
 
     fn line(&self, offset: TextSize) -> u32 {
         let before = self
-            .0
+            .breaks
             .partition_point(|position| *position < offset.to_usize());
         u32::try_from(before + 1).unwrap_or(u32::MAX)
+    }
+
+    /// The code in one line.
+    fn source(&self, range: TextRange) -> String {
+        let code = self.text.get(range.to_std_range()).unwrap_or_default();
+        code.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 }
 
@@ -82,7 +92,7 @@ impl<'v> Check<'v> {
 struct Classes<'c, 'v> {
     check: &'c Check<'v>,
     subjects: &'c [Subject<'v>],
-    lines: &'c Lines,
+    lines: &'c Lines<'c>,
     path: &'c Path,
 }
 

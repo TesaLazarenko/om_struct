@@ -3,7 +3,7 @@
 
 //! What an expression evidently is: a recordset of a known model, `env` or `super()`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use om_struct::{Lookup, ModelRef, View};
 use ruff_python_ast::{Expr, ExprCall, Operator};
@@ -32,6 +32,7 @@ pub(super) struct Scope<'a, 'v> {
     view: &'v View,
     subject: Subject<'v>,
     pub(super) layers: Vec<Layer<'a, 'v>>,
+    imported: BTreeSet<&'a str>,
 }
 
 impl Kind<'_> {
@@ -60,6 +61,7 @@ impl<'a, 'v> Scope<'a, 'v> {
             view,
             subject,
             layers: Vec::new(),
+            imported: BTreeSet::new(),
         }
     }
 
@@ -77,6 +79,7 @@ impl<'a, 'v> Scope<'a, 'v> {
         for (name, binding) in &bindings.found {
             names.entry(name).or_default().push(*binding);
         }
+        self.imported.extend(&bindings.imported);
         let mut layer = parameters.clone();
         layer.extend(
             names
@@ -136,6 +139,11 @@ impl<'a, 'v> Scope<'a, 'v> {
             Binding::Item(items) => self.item(items),
             Binding::Opaque => None,
         }
+    }
+
+    /// Whether the name is a variable of the function and not something imported.
+    pub(super) fn has_variable(&self, name: &str) -> bool {
+        !self.imported.contains(name) && self.layers.iter().any(|layer| layer.contains_key(name))
     }
 
     fn variable(&self, name: &str) -> Option<Kind<'v>> {

@@ -3,8 +3,8 @@
 
 //! Whose eyes the question is asked with, and what to say about names that they do not see.
 
-use std::cell::OnceCell;
-use std::collections::BTreeSet;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -15,6 +15,7 @@ use om_struct::{
 use crate::Mistake;
 use crate::arguments::{Command, Request};
 use crate::listing::is_of;
+use crate::plain;
 use crate::similar::similar;
 
 /// All modules, shared by the points of view of several of them.
@@ -22,6 +23,11 @@ pub(crate) struct Sources<'s> {
     pub(crate) snapshot: &'s Snapshot,
     current: PathBuf,
     everything: OnceCell<View>,
+    /// The modules that write each name in a class.
+    writers: OnceCell<BTreeMap<String, BTreeSet<String>>>,
+    /// The modules that define each name in ordinary Python code.
+    plain: RefCell<BTreeMap<String, BTreeSet<String>>>,
+    of_framework: OnceCell<BTreeSet<String>>,
 }
 
 /// The models as one module or all modules see them.
@@ -32,6 +38,7 @@ pub(crate) struct Perspective<'s> {
     /// ` -m MODULE` for the commands in answers, when the question had it.
     pub(crate) option: String,
     visible: BTreeSet<String>,
+    names: OnceCell<BTreeSet<String>>,
     /// Python classes of the ORM that every model has.
     of_every_model: BTreeSet<String>,
 }
@@ -52,11 +59,46 @@ impl<'s> Sources<'s> {
             snapshot,
             current: current.to_owned(),
             everything: OnceCell::new(),
+            writers: OnceCell::new(),
+            plain: RefCell::default(),
+            of_framework: OnceCell::new(),
         }
     }
 
     fn everything(&self) -> &View {
         self.everything.get_or_init(|| self.snapshot.view_all())
+    }
+
+    fn writers(&self) -> &BTreeMap<String, BTreeSet<String>> {
+        self.writers.get_or_init(|| {
+            let mut found: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+            for module in self.snapshot.modules() {
+                let members = module.definitions().flat_map(|class| class.members());
+                for name in members.map(|member| member.name()) {
+                    let writers = found.entry(name.to_owned()).or_default();
+                    writers.insert(module.name().to_owned());
+                }
+            }
+            found
+        })
+    }
+
+    /// Whether ordinary Python code of Odoo or of one of the modules defines the name.
+    fn is_plain_name(&self, modules: &BTreeSet<String>, name: &str) -> bool {
+        let of_framework = self.of_framework.get_or_init(|| {
+            let base = self.snapshot.module("base");
+            let folder = base.and_then(|base| base.path().parent()?.parent());
+            folder.map_or_default(plain::of_framework)
+        });
+        of_framework.contains(name)
+            || modules.iter().any(|module| {
+                let mut plain = self.plain.borrow_mut();
+                let names = plain.entry(module.clone()).or_insert_with(|| {
+                    let module = self.snapshot.module(module);
+                    module.map_or_default(|module| plain::of_module(module.path()))
+                });
+                names.contains(name)
+            })
     }
 
     pub(crate) fn module(&self, name: &str) -> Result<ModuleRef<'s>, Mistake> {
@@ -148,6 +190,7 @@ impl<'s> Perspective<'s> {
             .collect();
         Ok(Self {
             of_every_model,
+            names: OnceCell::new(),
             visible: visible.collect(),
             module: module.map(ToOwned::to_owned),
             option: String::new(),
@@ -160,6 +203,31 @@ impl<'s> Perspective<'s> {
     pub(crate) fn is_of_every_model(&self, class: &DefinitionRef<'_>) -> bool {
         is_of(class, "base")
             || class.module().is_none() && self.of_every_model.contains(class.class_name())
+    }
+
+    /// What is known about a name when its model is not.
+    pub(crate) fn hint_for_name(&self, name: &str) -> Hint {
+        let adders = self.sources.writers().get(name);
+        let adding = adders.and_then(|adders| self.hint_from_adders(adders));
+        adding.unwrap_or_else(|| {
+            Hint::similar(&similar(name, self.names().iter().map(String::as_str)))
+        })
+    }
+
+    /// Whether something in sight has a member with this name: a model or a class of Python.
+    pub(crate) fn is_known_name(&self, name: &str) -> bool {
+        self.names().contains(name) || self.sources.is_plain_name(&self.visible, name)
+    }
+
+    /// Names of the members of all visible models.
+    fn names(&self) -> &BTreeSet<String> {
+        self.names.get_or_init(|| {
+            let snapshot = self.sources.snapshot;
+            let modules = self.visible.iter().filter_map(|name| snapshot.module(name));
+            let classes = modules.flat_map(|module| module.definitions());
+            let members = classes.flat_map(|class| class.members());
+            members.map(|member| member.name().to_owned()).collect()
+        })
     }
 
     /// The module whose eyes these are.

@@ -24,6 +24,7 @@ pub(super) struct Bindings<'a> {
     pub(super) found: Vec<(&'a str, Binding<'a>)>,
     /// Names that the code looks for with `hasattr`, `getattr` or `in`.
     pub(super) guarded: BTreeSet<&'a str>,
+    pub(super) imported: BTreeSet<&'a str>,
 }
 
 impl<'a> Bindings<'a> {
@@ -88,7 +89,10 @@ impl<'a> Bindings<'a> {
 
     fn aliases(&mut self, aliases: &'a [ruff_python_ast::Alias]) {
         for alias in aliases {
-            self.bind_name(Some(alias.asname.as_ref().unwrap_or(&alias.name)));
+            let name = alias.asname.as_ref().unwrap_or(&alias.name);
+            self.bind_name(Some(name));
+            let first = name.split('.').next();
+            self.imported.extend(first);
         }
     }
 

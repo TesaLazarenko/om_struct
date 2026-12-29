@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::LazyLock;
 
 use om_struct::{Definition, Lookup, MemberContent, ModelRef};
 use ruff_python_ast::visitor::{Visitor, walk_expr, walk_stmt};
@@ -23,7 +24,7 @@ use crate::check::{Check, Subject, may_have_more};
 pub(super) struct Walker<'c, 'a, 'v> {
     check: &'c Check<'v>,
     subject: Subject<'v>,
-    lines: &'c Lines,
+    lines: &'c Lines<'c>,
     path: &'c Path,
     scope: Scope<'a, 'v>,
     /// The classes that `super()` reaches; `None` when their order is not known.
@@ -37,7 +38,7 @@ impl<'c, 'a, 'v> Walker<'c, 'a, 'v> {
     pub(super) fn new(
         check: &'c Check<'v>,
         subject: Subject<'v>,
-        lines: &'c Lines,
+        lines: &'c Lines<'c>,
         path: &'c Path,
     ) -> Self {
         let order = subject.model.linearization_after(&subject.class);
@@ -213,7 +214,78 @@ impl<'c, 'a, 'v> Walker<'c, 'a, 'v> {
                 };
                 self.report_in(place, &format!("super().{written}"), problem);
             }
+            Some(Kind::Records { model, .. }) => {
+                let is_missing = matches!(model.member(&name), Lookup::Absent);
+                self.doubt_if(is_missing, place, &attribute.value, written);
+            }
+            None => self.doubt_if(
+                self.is_doubtful(&attribute.value),
+                place,
+                &attribute.value,
+                written,
+            ),
             _ => {}
+        }
+    }
+
+    /// Whether the expression may be records although their model is not evident.
+    fn is_doubtful(&self, expression: &Expr) -> bool {
+        match expression {
+            Expr::Name(name) => self.scope.has_variable(&name.id),
+            Expr::Attribute(attribute) => {
+                let is_of_odoo = matches!(&*attribute.attr, "_fields" | "_cr" | "pool")
+                    || matches!(self.scope.kind(&attribute.value), Some(Kind::Environment));
+                !is_of_odoo && self.is_doubtful(&attribute.value)
+            }
+            Expr::Subscript(subscript) => self.is_doubtful(&subscript.value),
+            Expr::Call(call) => match &*call.func {
+                Expr::Attribute(method)
+                    if matches!(self.scope.kind(&method.value), Some(Kind::Environment)) =>
+                {
+                    method.attr.as_str() == "ref"
+                }
+                Expr::Attribute(method) => self.is_doubtful(&method.value),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn doubt_if(&self, is_doubtful: bool, place: TextSize, owner: &Expr, name: &str) {
+        if is_doubtful && self.catching == 0 && !is_python_name(name) {
+            let owner = self.lines.source(owner.range());
+            let what = format!("{owner}.{name}");
+            self.check
+                .doubt(self.path, self.lines.line(place), what, name);
+        }
+    }
+
+    /// Names of fields in the arguments of a call whose records are not evident.
+    fn doubtful_arguments(&self, call: &ExprCall, method: &ExprAttribute) {
+        let name = method.attr.as_str();
+        let Some(first) = call.arguments.args.first() else {
+            return;
+        };
+        if self.catching > 0 || !self.is_doubtful(&method.value) {
+            return;
+        }
+        let paths = match name {
+            "filtered" | "mapped" | "grouped" => vec![first],
+            "create" | "write" => keys_of(first).collect(),
+            _ => return,
+        };
+        for (path, text) in paths
+            .into_iter()
+            .filter_map(|path| Some((path, string(path)?)))
+        {
+            let owner = self.lines.source(method.value.range());
+            let what = format!("{owner}.{name}('{text}')");
+            let line = self.lines.line(path.start());
+            for part in text.split('.').filter(|part| !part.is_empty()) {
+                if !self.guarded.contains(part) {
+                    self.check.doubt(self.path, line, what.clone(), part);
+                }
+            }
         }
     }
 
@@ -244,7 +316,10 @@ impl<'c, 'a, 'v> Walker<'c, 'a, 'v> {
         let Expr::Attribute(method) = &*call.func else {
             return None;
         };
-        let owner = self.scope.kind(&method.value)?;
+        let Some(owner) = self.scope.kind(&method.value) else {
+            self.doubtful_arguments(call, method);
+            return None;
+        };
         let name = method.attr.as_str();
         let (model, is_self) = match owner {
             Kind::Records { model, is_self } => (model, is_self),
@@ -298,16 +373,7 @@ impl<'c, 'a, 'v> Walker<'c, 'a, 'v> {
     }
 
     fn values(&self, model: ModelRef<'v>, method: &str, values: &Expr) {
-        let items = match values {
-            Expr::List(list) => &list.elts[..],
-            Expr::ListComp(list) => std::slice::from_ref(&*list.elt),
-            one => std::slice::from_ref(one),
-        };
-        let keys = items
-            .iter()
-            .filter_map(Expr::as_dict_expr)
-            .flat_map(|dict| dict.items.iter().filter_map(|item| item.key.as_ref()));
-        for key in keys {
+        for key in keys_of(values) {
             if let Some(name) = string(key).filter(|name| !self.guarded.contains(name)) {
                 let problem = self.check.missing_field(&model, name);
                 self.report_in(key.start(), &format!("{method}('{name}')"), problem);
@@ -420,6 +486,19 @@ fn names_of<'v>(parameters: &Parameters) -> Layer<'_, 'v> {
     names.collect()
 }
 
+/// The keys of the dictionaries that `create` and `write` take.
+fn keys_of(values: &Expr) -> impl Iterator<Item = &Expr> {
+    let items = match values {
+        Expr::List(list) => &list.elts[..],
+        Expr::ListComp(list) => std::slice::from_ref(&*list.elt),
+        one => std::slice::from_ref(one),
+    };
+    items
+        .iter()
+        .filter_map(Expr::as_dict_expr)
+        .flat_map(|dict| dict.items.iter().filter_map(|item| item.key.as_ref()))
+}
+
 fn is_unbound(decorator: &Decorator) -> bool {
     let name = decorator.expression.as_name_expr();
     name.is_some_and(|name| matches!(name.id.as_str(), "staticmethod" | "classmethod"))
@@ -454,6 +533,13 @@ fn ordered_fields(order: &str) -> impl Iterator<Item = &str> {
 fn is_of_python(name: &str) -> bool {
     let is_special = name.starts_with("__") && name.ends_with("__");
     is_special || matches!(name, "env" | "pool" | "_ids" | "_prefetch_ids" | "_fields")
+}
+
+/// Names of strings, dates, files, documents and the like, which are not records.
+fn is_python_name(name: &str) -> bool {
+    static NAMES: LazyLock<BTreeSet<&str>> =
+        LazyLock::new(|| include_str!("python_names.txt").lines().collect());
+    NAMES.contains(name)
 }
 
 /// `__name` in a class is `_Class__name`.

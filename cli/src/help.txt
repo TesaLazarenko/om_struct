@@ -15,11 +15,13 @@ Name a model to get a list, name a field or a method to get everything about it.
   om-struct find TEXT                         models, fields and methods with TEXT in the name
   om-struct check MODULE                      run it after every change: names that do not exist,
                                               overrides with another signature
+                                              0 problems is not enough: look also at the names to check by hand
 
   -m MODULE      whose point of view: this module and its depends;
                  without it the module of the current directory or all modules
   --from MODULE  whose code: only what is written in this module
   --code         add the code of the named fields and methods
+  --unchecked    list also every use of a name that check could not check
 
 [sale_stock > sale] means that sale_stock overrides sale.
 Answers are never cut. If your terminal cuts a long one, add --from, use grep or write it to a file: ... > FILE
