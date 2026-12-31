@@ -6,27 +6,32 @@
 mod body;
 mod doubts;
 mod fields;
+mod group_uses;
+mod manifest;
 mod methods;
+mod records;
 mod signature;
 mod unloaded;
+mod values;
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use om_struct::{
     DefinitionRef, Gap, Lookup, MemberContent, ModelKind, ModelName, ModelRef, ModuleRef, Snapshot,
 };
 
 use self::doubts::{Doubt, Doubts};
+use self::records::MergedRecords;
 use crate::Mistake;
 use crate::arguments::Request;
 use crate::path::{Walk, walk};
 use crate::perspective::{Perspective, Sources, is_only_extended};
+use om_struct::threads;
 
-const NEVER_CHECKED: &str =
-    "never checked: tests, names of arguments in overrides, views and data files\n";
+const NEVER_CHECKED: &str = "never checked: tests, names of arguments in overrides, views and files of data except names of groups and access rights\n";
 
 /// One problem.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -41,6 +46,7 @@ struct Check<'v> {
     seen: &'v Perspective<'v>,
     findings: RefCell<Vec<Finding>>,
     doubts: RefCell<Vec<Doubt>>,
+    merged: OnceCell<MergedRecords<'v>>,
 }
 
 /// A class of the module with its model.
@@ -55,7 +61,7 @@ pub(crate) fn answer(
     request: &Request,
     current: &Path,
 ) -> Result<(String, u8), Mistake> {
-    let sources = Rc::new(Sources::new(snapshot, current));
+    let sources = Arc::new(Sources::new(snapshot, current));
     let modules: Vec<_> = if request.names.is_empty() {
         modules_at(snapshot, current)?
     } else {
@@ -64,11 +70,14 @@ pub(crate) fn answer(
             .map(|name| sources.module(name))
             .collect::<Result<_, _>>()?
     };
+    let reports = threads::map(&modules, |module| {
+        let seen = Perspective::of(Arc::clone(&sources), Some(module.name()))?;
+        Ok::<_, Mistake>(report(&seen, *module, request.with_unchecked))
+    });
     let mut text = String::new();
     let mut code = 0;
-    for module in modules {
-        let seen = Perspective::of(Rc::clone(&sources), Some(module.name()))?;
-        let report = report(&seen, module, request.with_unchecked);
+    for report in reports {
+        let report = report?;
         if !report.is_clean {
             code = 1;
         }
@@ -100,10 +109,12 @@ struct Report {
 }
 
 fn report(seen: &Perspective<'_>, module: ModuleRef<'_>, with_unchecked: bool) -> Report {
+    let module = seen.module().unwrap_or(module);
     let check = Check {
         seen,
         findings: RefCell::default(),
         doubts: RefCell::default(),
+        merged: OnceCell::new(),
     };
     let mut members = 0;
     for class in module.definitions() {
@@ -118,6 +129,12 @@ fn report(seen: &Perspective<'_>, module: ModuleRef<'_>, with_unchecked: bool) -
         }
     }
     check.bodies(module);
+    let mut records = 0;
+    if module.unavailability().is_none() {
+        records = check.records(module);
+        check.files_of_data(module);
+        check.group_uses(module);
+    }
     let mut findings = check.findings.into_inner();
     findings.sort_unstable();
     findings.dedup();
@@ -128,9 +145,14 @@ fn report(seen: &Perspective<'_>, module: ModuleRef<'_>, with_unchecked: bool) -
         1 => "1 problem".to_owned(),
         count => format!("{count} problems"),
     };
+    let records = match records {
+        0 => String::new(),
+        1 => " and 1 access record".to_owned(),
+        count => format!(" and {count} access records"),
+    };
     let mut text = if unchecked.is_empty() {
         format!(
-            "{}: {problems} in {members} fields and methods{by_hand}\n",
+            "{}: {problems} in {members} fields and methods{records}{by_hand}\n",
             module.name()
         )
     } else {
@@ -164,7 +186,12 @@ fn unchecked(seen: &Perspective<'_>, module: ModuleRef<'_>) -> Vec<String> {
         .map(|reason| format!("Odoo does not load {}: {reason}", module.name()))
         .into_iter()
         .collect();
-    let gaps = seen.view.gaps();
+    let mut gaps = seen.view.gaps();
+    for gap in seen.view.access_gaps() {
+        if !gaps.contains(&gap) {
+            gaps.push(gap);
+        }
+    }
     let hiding = gaps.iter().filter(|gap| match gap {
         Gap::UnavailableModule {
             module: missing, ..
@@ -172,7 +199,7 @@ fn unchecked(seen: &Perspective<'_>, module: ModuleRef<'_>) -> Vec<String> {
         Gap::UnreadableFile { path, .. } => path.starts_with(module.path()),
         _ => false,
     });
-    found.extend(hiding.map(ToString::to_string));
+    found.extend(hiding.map(|gap| seen.reason(gap)));
     let files = unloaded::files_with_models(module);
     found.extend(files.iter().map(|path| {
         format!(

@@ -30,11 +30,17 @@ without starting Odoo or having a database, tells what a model consists of from 
 | Which arguments a method takes | `signature()` |
 | Which parameters a field has after everything that overrides it | `argument(…)`, `arguments()`, `comodel()` |
 | Where that is written | `location()`: the place of the name; `extent()`: the lines and the text of the whole definition |
+| Who has access to a model and its records, and by which line | `model.access()`, `decision(operation, groups)` |
+| Who sees a field | `field.visibility()` |
+| Which groups there are and what they imply | `view.groups()`, `group(…)` |
 | Whether the answer "no" can be trusted | `Lookup` with three answers, `gaps()` |
 | Whether anything has to be computed again | `fingerprint(…)` |
 
-**Out of scope:** XML, CSV, JavaScript, groups and access rights, routes, types of data. This is neither an LSP server
-nor a linter: the library gives the structure and a list of what it could not read; the rules belong to its consumers.
+**From files of data** (XML and CSV) the library reads groups, their categories and access records. In menus, actions,
+views, code and scripts it reads only names of groups, when something asks: `group.uses()`, `module.group_uses()`.
+
+**Out of scope:** views and other data, JavaScript, routes, types of data. This is neither an LSP server nor a linter:
+the library gives the structure and a list of what it could not read; the rules belong to its consumers.
 
 **What files do not tell:** which modules are installed, fields from the database and Studio (`x_…`), methods replaced
 at run time.
@@ -69,6 +75,25 @@ modules. How to run it is described in [tests/oracle](../tests/oracle/README.en.
 | Final values of 22 parameters of fields | 290 / 320 / 339 / 370 thousand, 0 differences | 755 thousand, 0 differences |
 | First and last line and the text of every definition, compared with `ast` of Python | 82 / 93 / 100 / 110 thousand, 0 differences | 212 thousand, 0 differences |
 | `compute`, `inverse`, `search`, `related` lead to something that exists | all, except three names that Odoo really does not have | not checked |
+| Groups and access records in files of data, compared with `expat` and `csv` of Python | 2.8-3.5 thousand records per version, 0 differences | 0 differences |
+
+**Access rights** are compared with databases by [`tests/oracle/access.sh`](../tests/oracle/README.en.md#access-rights):
+each has 24 applications with their dependencies, demo data and a user for every group. The same answer comes from
+`has_access`, `_filtered_access` and an attempt to create a record.
+
+| What is compared | Odoo 17 / 18 / 19 / 20 | 402 modules of Odoo 19 and OCA |
+|---|---|---|
+| Groups with all that they imply | 116 / 117 / 116 / 120 | 223 |
+| Access records: groups, operations, domain | 1781 / 1878 / 1887 / 1597 | 2833 |
+| Whether a group may do an operation on a model | 313 / 338 / 350 / 385 thousand | 1051 thousand |
+| Whether a group sees a field | 151 / 177 / 197 / 211 thousand | 674 thousand |
+| Which records a group sees | 139 / 148 / 155 / 172 thousand sets | 396 thousand |
+
+Another 107 / 125 / 113 / 113 modules of Odoo, localizations among them, were checked in the same way in databases of
+their own.
+
+There are no differences. Only where code decides about access (`mail.activity`, `mail.message`, `ir.attachment` and a
+few other places) the library itself warns that the answer may be another one.
 
 What cannot be compared:
 
@@ -91,6 +116,8 @@ flowchart TD
     B --> C["FileFacts: facts of one file"]
     C --> D["Snapshot: all definitions in one global order"]
     D --> E["View: a module with depends, order of inheritance, members"]
+    A --> R["DataFacts: groups and access rights from files of data"]
+    R --> E
     E --> F["Rust crate"]
     E --> G["Python package"]
     F --> H["Program om-struct"]
@@ -101,6 +128,7 @@ flowchart TD
 | `Project` | directories, manifests, the version of Odoo | 4 ms for 668 modules |
 | `FileFacts` and `Snapshot` | contents of 5845 files, order, version | 110 ms in 8 threads, 510 ms on one processor |
 | `View` | a snapshot and a set of modules | 0.7 ms for `sale`, 6 ms for all modules |
+| Access rights | files in `data` of manifests, a view | 20 ms for a module with `sale`, 80 ms for all modules, 8 ms after a change of a file of data |
 
 `refresh()` with a new snapshot takes 9 ms after a change in one file and 6 ms when nothing has changed. With all of
 Odoo and OCA 19 (2401 modules) a new snapshot after a change takes about 20 ms. A process that has read all of Odoo 20
@@ -116,10 +144,21 @@ Where this speed comes from:
   in place, both snapshots share their data. If only the contents of files of modules have changed, just these files and
   those that took something from them are parsed and run again (`snapshot/redo.rs`), and the classes of the others stay.
 - **When that is not enough, everything is built.** This happens if a file appeared or disappeared, the order of imports
-  changed, the change is in a file of Odoo itself or in one that replaces its classes or fields, there is a package whose
-  `__init__.py` cannot be parsed, or a file that runs again would see something else than it saw the first time. It also
-  happens after a change in a file that was the first to import a folder without `__init__.py`, and in a package whose
-  names its own submodule takes with `from … import *`.
+  changed, the change is in a file of Odoo itself or in one that replaces its classes or fields, there is a package
+  whose `__init__.py` cannot be parsed, or a file that runs again would see something else than it saw the first time.
+  It also happens after a change in a file that was the first to import a folder without `__init__.py`, and in a package
+  whose names its own submodule takes with `from … import *`.
+- **What is found about access is kept.** A snapshot remembers which methods decide about access in every class
+  (`AccessMemory`) and which groups the files of every module name (`LazyNames`), and a view holds an index of these
+  places (`NamingPlaces`) and the ready list of `access_gaps()`. So repeated `groups_in_views()` and `uses()` read no
+  files, and all views of one snapshot answer the same.
+- **`om-struct check` checks modules in threads.** They share the snapshot, names of members and similar names, and
+  answers are printed in the order of modules (`cli/src/members.rs`).
+- **All threads together are no more than the processors.** `src/threads.rs` counts them for the whole process, so work
+  inside of other work takes only free processors. This way `access_gaps()` of one module is searched for in threads and
+  does not slow down `check` of all.
+- **Access rights are read when they are first asked about.** Whoever asks only about models spends no time on files of
+  data. A change of CSV or XML does not make Python be read again, and unchanged files of data are not read twice.
 - **A project keeps the data of the last snapshot** to start the next one from it, even when no snapshot is left.
 
 Borders between the layers:
@@ -127,11 +166,12 @@ Borders between the layers:
 - **Facts of a file hold nothing derived from other files or from the version of Odoo.** For example, `_inherit = ['x']`
   without `_name` extends `x` in 17-18 and creates a new model in 19-20. The fact keeps what is written, and `Snapshot`
   decides.
-- **Differences between versions are gathered in `rules`.** The rest of the code does not check the version.
+- **Differences between versions are gathered in `rules`.** Next to the code there are only those needed in one place:
+  the methods that decide about access and the values that `check` accepts.
 - **Types of ruff do not leave `syntax`.** This layer takes a text, not a path.
-- **The library does not read bodies of methods.** Only the command `check` of the program `om-struct` parses them,
-  because that needs a ready `View`. In the program only `cli/src/check/body/` and `cli/src/check/unloaded.rs` know
-  ruff.
+- **The library reads bodies of methods only for access rights:** it looks for installation hooks and functions that
+  change groups or access records. The command `check` of the program `om-struct` parses them in full, because that
+  needs a ready `View`. In the program only `cli/src/check/body/` and `cli/src/check/unloaded.rs` know ruff.
 
 ## 5. Rules of Odoo
 
@@ -260,6 +300,47 @@ apply:
 - Constants of other files do not work for `_name` and `_inherit`: they give `DynamicModel`.
 - A file with a syntax error gives no constants, and a file with several `import *` takes none from other files.
 
+### 5.8. Access rights
+
+**Records.** The files in `data` of a manifest are read in the order of loading modules. A record with the same id
+updates the previous one: every field has the last value, and `implied_ids` and `groups` are changed by `Command`. The
+reverse fields `implied_by_ids` and `rule_groups` become a change of the record that they name.
+`<function name="write">` is read as a change too. A record inside a one2many field of another one gets a link to it:
+`model_access` of a group holds its grants.
+
+**Groups.** A group implies everything that `implied_ids` lead to. Every user has exactly one of the three groups
+`base.group_user`, `base.group_portal`, `base.group_public`. In Odoo 20 regular groups imply `base.group_user_regular`
+by themselves: the library works these links out as Odoo does while loading.
+
+**Whether an operation is allowed:**
+
+| | Odoo 17-19 | Odoo 20 |
+|---|---|---|
+| Records | `ir.model.access` and `ir.rule` | only `ir.access` |
+| What opens the operation | an access line of a group of the user or one without a group | a record of a group of the user |
+| Which records are visible | all global rules **and** at least one rule of the groups of the user; without rules of groups the global ones remain | at least one of such records **and** all records without a group |
+| A parent of `_inherits` | its rules apply, but not its grants | the same access is needed, unless `_check_inherits_access` is off |
+
+- **Creating** a record of a model with `_inherits` also creates the parent, so it needs a grant on that too, unless
+  `create()` does it through `sudo()`.
+- **The operator `access`** in domains of Odoo 20 means access to the linked record. If that model is closed to the
+  group altogether, the condition is false.
+- **Domains are not run.** `RecordFilter` puts them into a formula of "and", "or" and a step to the parent, and every
+  domain stays the text of its record.
+- **`groups` of a field** means any of the named groups except those with `!`. In fields `base.group_no_one` works only
+  in developer mode, and `.` stands for nobody.
+
+**Code beside the data.** An override of `_check_access` or `_access_domain`, an installation hook and a computed `eval`
+may change the answer. The library gives what the data say and adds such places to `gaps()`. Functions that turn a group
+or a record on at run time are in `switches()`.
+
+The library follows an installation hook where it changes records plainly: `env.ref('…').active = False`, `write({…})`
+with constant values, variables with `env.ref` and their sums. As in Odoo, `False` in the place of groups removes all of
+them, and records take the place of the earlier ones. Such changes are among `definitions()` of the record with the line
+of code. The rest of the hook, also everything under a condition, goes to `gaps()`.
+
+The answers describe the modules right after installation.
+
 ## 6. "Unknown" and what it affects
 
 "Unknown" is useful only as long as it does not spread over everything. So every reason has its limits:
@@ -277,6 +358,14 @@ apply:
 | `InheritanceConflict` | a cycle or no C3 order | this model and its heirs |
 | `AbstractModelField` | a service field of an abstract model that does not have it | only this question |
 | `DatabaseName` | a name `x_…` | only this question |
+| `ComputedRecord` | code computes a field of a group or of an access record | this record and its model; decisions for users of the group when its `implied_ids` are computed; all models when `model_id` or `rule_groups` are |
+| `AccessInCode` | a model overrides a method that decides about access, or its `read`, `write`, `create`, `unlink`, `@api.constrains` or `@api.ondelete` raises `AccessError` | decisions about this model or the visibility of its fields |
+| `RecordsChangedByCode` | a hook, a `<function>` or a `<delete>` changes groups or access rights | the records named there, their models and groups |
+| `MissingRecord` | a record refers to something that the view does not have | this record and its model |
+| `ChangeOfMissingRecord` | a module changes a record of another module that does not exist | this record |
+
+The last five are only about access rights: they come from `access_gaps()`, `visibility_gaps()` and `gaps()` of groups
+and decisions.
 
 - **Heirs** are models that inherit this one through `_inherit` or `_inherits`, directly or through others: a broken
   file of `res.partner` affects `res.users` too.
@@ -303,6 +392,12 @@ apply:
 | `Loaded` | classes by module in the order of registration and by full name, broken files, patches, places of all imports | `snapshot/loader.rs` |
 | `History` | what every run of a file gave, what it took from others, and the order | `snapshot/history.rs` |
 | `Memory` | what a project keeps between snapshots: facts of files and the last `Loaded` | `snapshot/memory.rs` |
+| `DataFacts` | records of one file of data, as written | `syntax/data/` |
+| `GroupName` | a name of a group in a menu, an action, a view, code or a script | `syntax/group_names/` |
+| `RecordWrite` | a plain change of a record in an installation hook | `syntax/followed.rs` |
+| `AccessData` | groups and access records of a view after all changes | `view/access/build.rs` |
+| `NamingPlaces` | places of a view by the group and by the field that they name | `view/access/naming.rs` |
+| `AccessMemory` | methods and hooks that decide about access, shared by views of one snapshot | `view/access/memory.rs` |
 | `Registry` | all classes and models of a view; models refer to them by number | `view/mod.rs` |
 | `Model` | a model in a certain view: order of classes, bases, parents of `_inherits`, reasons for "unknown" | `view/mod.rs` |
 
@@ -323,23 +418,27 @@ are evaluated.
 
 ## 8. API for Rust
 
-An example is in the [README](../README.en.md#the-rust-crate), larger ones are in [examples/](../examples): `show` prints a model,
-`dump` prints everything that a module sees, and `changed_signatures` looks for methods whose signature differs from the
-first definition.
+An example is in the [README](../README.en.md#the-rust-crate), larger ones are in [examples/](../examples): `show`
+prints a model, `dump` prints everything that a module sees, and `changed_signatures` looks for methods whose signature
+differs from the first definition.
 
 | Type | Methods |
 |---|---|
-| `Project` | `open(odoo, addons)`, `open_as(odoo, addons, version)`, `version()`, `snapshot()`, `refresh()`, `fingerprint(module)` |
-| `Snapshot` | `version()`, `view(name)`, `view_all()`, `modules()`, `module(name)`, `module_of(path)`, `definition_of("odoo.addons.sale.models.sale_order.SaleOrder")`, `problems()`, `has_changed_files()` |
-| `View` | `snapshot()`, `model(name)`, `models()`, `modules()`, `gaps()`, `fingerprint()` |
-| `ModuleRef` | `name()`, `path()`, `depends()`, `auto_install()`, `unavailability()`, `definitions()` |
+| `Project` | `open(odoo, addons)`, `open_as(odoo, addons, version)`, `version()`, `snapshot()`, `refresh()`, `fingerprint(module)`, `data_fingerprint(module)` |
+| `Snapshot` | `version()`, `view(name)`, `view_all()`, `modules()`, `module(name)`, `module_of(path)`, `definition_of("odoo.addons.sale.models.sale_order.SaleOrder")`, `problems()`, `data_problems()`, `has_changed_files()` |
+| `View` | `snapshot()`, `model(name)`, `models()`, `modules()`, `gaps()`, `fingerprint()`, `group(xmlid)`, `groups()`, `access_records()`, `access_gaps()`, `access_fingerprint()` |
+| `ModuleRef` | `name()`, `path()`, `depends()`, `auto_install()`, `unavailability()`, `definitions()`, `data()`, `records()` |
 | `DefinitionRef` | `module()` (`None` for classes of Odoo), `model()`, `inherit()`, `inherits()`, `class_name()`, `qualified_name()`, `location()`, `extent()`, `members()`, `member(name)`, `detach()` |
-| `ModelRef` | `name()`, `kind()`, `declared_by()`, `linearization()`, `linearization_after(class)`, `inherits()`, `member(name)`, `field(name)`, `method(name)`, `fields()`, `methods()`, `gaps()` |
-| `FieldRef` | `name()`, `model()`, `kind()`, `definitions()`, `delegation()`, `argument(name)`, `arguments()`, `comodel()`, `related_field()`, `has_unpack()` |
+| `ModelRef` | `name()`, `kind()`, `declared_by()`, `linearization()`, `linearization_after(class)`, `inherits()`, `member(name)`, `field(name)`, `method(name)`, `fields()`, `methods()`, `gaps()`, `access()`, `decision(operation, groups)`, `external_ids()`, `checks_inherits_access()`, `checks_parent(field)`, `access_gaps()` |
+| `FieldRef` | `name()`, `model()`, `kind()`, `definitions()`, `delegation()`, `argument(name)`, `arguments()`, `comodel()`, `related_field()`, `has_unpack()`, `visibility()`, `is_visible_to(groups)`, `visibility_gaps()`, `visibility_gaps_for(groups)`, `groups_in_views()` |
 | `MethodRef` | `name()`, `model()`, `binding()`, `signature()`, `definitions()` |
 | `AttributeRef` | `name()`, `model()`, `definitions()` |
 | `MemberRef` | variants `Field`, `Method`, `Attribute`; `name()`, `model()`, `definitions()` |
 | `MemberDefinitionRef` | `name()`, `owner()`, `location()`, `extent()` (`None` for those added by Odoo), `is_implicit()`, `is_computed()`, `content()` |
+| `GroupRef` | `xmlid()`, `name()`, `full_name()`, `privilege()`, `category()`, `implied()`, `implied_by()`, `all_implied()`, `all_implied_by()`, `disjoint()`, `access()`, `fields()`, `uses()`, `switches()`, `definitions()`, `gaps()` |
+| `AccessRef` | `xmlid()`, `name()`, `role()`, `model()`, `groups()`, `operations()`, `computed_operations()`, `domain()`, `conditions()`, `filter()`, `asks()`, `is_active()`, `switches()`, `definitions()`, `gaps()`, `detach()` |
+| `Decision` | `outcome()`, `operation()`, `grants()`, `group_rules()`, `restrictions()`, `parents()`, `creates_parents()`, `granted_to()`, `needs()`, `possibly_granted_to()`, `switched()`, `gaps()` |
+| `RecordDefinitionRef` | one record in a file: `model()`, `xmlid()`, `action()`, `module()`, `location()`, `extent()`, `fields()`, `problem()`, `detach()` |
 | `Extent` | `path()`, `start_line()`, `end_line()`, `text()` |
 | `Gap`, `Problem` | variants with data; `kind()`, `module()`, `path()`, `line()`, the text through `Display` |
 
@@ -386,8 +485,11 @@ so a class can be kept for longer. A `Snapshot` and a `View` are equal only to t
   structure does. The version of the package is part of both.
 - Therefore a change in the code that makes the library answer differently for the same sources has to raise the version
   in `Cargo.toml`: otherwise a consumer that has stored a fingerprint keeps its old answers.
+- A cache of access rights has to keep `access_fingerprint()` together with `fingerprint()`: fields and overridden
+  methods come from Python. Before reading, `data_fingerprint` and `fingerprint` of the project do the same.
 - `has_changed_files()` compares the size and the time of files that the snapshot read or looked for in vain. It is much
-  cheaper than a new snapshot; it does not see manifests, `refresh()` is for them.
+  cheaper than a new snapshot; new scripts in `static/src` count too, but it does not see manifests, `refresh()` is for
+  them.
 
 ## 9. Code and dependencies
 
@@ -403,14 +505,17 @@ src/
   digest.rs        # folds parts into a fingerprint
   c3.rs            # the C3 order
   syntax/          # the only place in the library that knows ruff: text -> FileFacts, manifest, values
+    data/          # XML and CSV -> DataFacts
+    group_names/   # names of groups in views, code and scripts
   project/         # directories, manifests, version, order of modules, fingerprint of files
-  rules.rs         # all differences between Odoo 17-20
+  rules.rs         # differences between Odoo 17-20
   snapshot/        # reading in threads, following imports, updates after changes, definitions, their lines and text
   view/            # building a model, delegation, merging arguments, Gap, fingerprint of the structure
+    access/        # merging of records (merge, build), reasons (gaps), decisions (decision, users, openers), visibility of fields
 examples/          # show, dump, changed_signatures
 tests/
   rules/           # small modules written right in the tests
-  oracle/          # dump.py takes the structure from the real Odoo
+  oracle/          # dump.py takes the structure from the real Odoo, access.py compares access rights with a database
   oracle.rs        # the comparison, run separately
 python/            # the binding: src/ (Rust), python/om_struct/ (the package), tests/
 cli/               # the program om-struct: src/ (a file per command, check/ with the rules), tests/
@@ -422,6 +527,8 @@ cli/               # the program om-struct: src/ (a file per command, check/ wit
 | `rustc-hash` | fast dictionaries |
 | `hashbrown` | the table of members, which keeps only numbers and no copies of names |
 | `memchr` | search for ends of lines |
+| `roxmltree` | parsing of XML with the place of every node |
+| `csv-core` | parsing of CSV |
 | `pyo3`, built by `maturin` | the binding, only in `python/` |
 | `toml` | the file `om-struct.toml`, only in `cli/` |
 
@@ -431,8 +538,8 @@ What to mind when you change the code:
 - **The version of Python has to be given to ruff explicitly.** The default one marks dozens of files of Odoo 20 as
   unsupported.
 - **A file is broken only by `errors()`.** `has_syntax_errors()` counts unsupported syntax too.
-- **`default-members` in the root `Cargo.toml` includes `python` and `cli`,** otherwise `cargo clippy` and `cargo test` silently
-  skip them.
+- **`default-members` in the root `Cargo.toml` includes `python` and `cli`,** otherwise `cargo clippy` and `cargo test`
+  silently skip them.
 - **After a change of dependencies** update the licenses of third-party crates: in the directory `python` run
   `cargo about generate --locked --fail -c about.toml about.hbs -o LICENSE-THIRD-PARTY`, and in the directory `cli` the
   same with `-c ../python/about.toml`.
@@ -490,6 +597,14 @@ Models of Odoo 17-20 and OCA 19.0 do not have these forms or have only single ca
 | `from … import *` overrides a constant of the file or goes past `__all__` | the file's own value of the constant |
 | A star with a constant of another file: `[*TYPES, …]` | the whole list is `Computed`. In Odoo it is one field, `l10n_kr_issuance_type` of `account.move` in 20.0 |
 | A dictionary with two equal keys unfolded by `*MORE.items()` | both pairs; Python keeps the last value |
+
+**Access rights**
+
+| Form | What the library answers |
+|---|---|
+| A `search` that does not look for a model by its name | "unknown" for this record |
+| Code turns a group on and takes its id not from a string in this function or in the one that calls it | `switches()` does not show the place; usually the group also has a field in the settings |
+| Groups and rules changed in the database itself | files do not have it |
 
 **Files**
 

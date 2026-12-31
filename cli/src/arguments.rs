@@ -15,6 +15,8 @@ pub(crate) enum Command {
     Model,
     Field,
     Method,
+    Access,
+    Group,
     Module,
     Find,
     Check,
@@ -30,6 +32,8 @@ pub(crate) struct Request {
     pub(crate) module: Option<String>,
     /// `--from`: whose code.
     pub(crate) from: Option<String>,
+    /// `--group`: what users with these groups may do.
+    pub(crate) groups: Vec<String>,
     pub(crate) with_code: bool,
     /// `--unchecked`: list also what `check` could not check.
     pub(crate) with_unchecked: bool,
@@ -44,18 +48,20 @@ impl Command {
             "model" => Self::Model,
             "field" => Self::Field,
             "method" => Self::Method,
+            "access" => Self::Access,
+            "group" => Self::Group,
             "module" => Self::Module,
             "find" => Self::Find,
             "check" => Self::Check,
             _ => {
                 return Err(Mistake(format!(
-                    "no command {word}; there are model, field, method, module, find, check and help"
+                    "no command {word}; there are model, field, method, access, group, module, find, check and help"
                 )));
             }
         })
     }
 
-    fn usage(self) -> &'static str {
+    pub(crate) fn usage(self) -> &'static str {
         match self {
             Self::Help | Self::Version | Self::Licenses => "om-struct help",
             Self::Model => "om-struct model MODEL [-m MODULE] [--from MODULE]",
@@ -63,6 +69,10 @@ impl Command {
             Self::Method => {
                 "om-struct method MODEL [METHOD...] [-m MODULE] [--from MODULE] [--code]"
             }
+            Self::Access => {
+                "om-struct access MODEL [FIELD...] [-m MODULE] [--from MODULE] [--group GROUP...]"
+            }
+            Self::Group => "om-struct group [GROUP] [-m MODULE] [--from MODULE]",
             Self::Module => "om-struct module [MODULE]",
             Self::Find => "om-struct find TEXT [-m MODULE] [--from MODULE]",
             Self::Check => "om-struct check [MODULE...] [--unchecked]",
@@ -91,6 +101,7 @@ impl Request {
             names: Vec::new(),
             module: None,
             from: None,
+            groups: Vec::new(),
             with_code: false,
             with_unchecked: false,
             odoo: None,
@@ -98,6 +109,9 @@ impl Request {
         };
         let mut words = words.iter();
         while let Some(word) = words.next() {
+            if word.is_empty() {
+                return Err(Mistake("an empty word; see om-struct help".to_owned()));
+            }
             if !word.starts_with('-') {
                 request.names.push(word.clone());
                 continue;
@@ -121,13 +135,19 @@ impl Request {
                 "--licenses" => return Ok(request.only(Command::Licenses)),
                 "-m" | "--module" => request.module = Some(value()?),
                 "--from" => request.from = Some(value()?),
+                "--group" => {
+                    let group = value()?;
+                    if !request.groups.contains(&group) {
+                        request.groups.push(group);
+                    }
+                }
                 "--odoo" => request.odoo = Some(value()?.into()),
                 "--addons" => request.addons.push(value()?.into()),
                 "--code" => request.with_code = true,
                 "--unchecked" => request.with_unchecked = true,
                 _ => {
                     return Err(Mistake(format!(
-                        "no option {flag}; there are -m, --from, --code, --unchecked, --odoo, --addons, --help, --version and --licenses"
+                        "no option {flag}; there are -m, --from, --group, --code, --unchecked, --odoo, --addons, --help, --version and --licenses"
                     )));
                 }
             }
@@ -148,6 +168,7 @@ impl Request {
     fn has_options(&self) -> bool {
         self.module.is_some()
             || self.from.is_some()
+            || !self.groups.is_empty()
             || self.with_code
             || self.with_unchecked
             || self.odoo.is_some()
@@ -158,13 +179,16 @@ impl Request {
         let usage = self.command.usage();
         let wrong = |problem: &str| Err(Mistake(format!("{problem}: {usage}")));
         let is_about_members = matches!(self.command, Command::Field | Command::Method);
-        let is_about_models =
-            is_about_members || matches!(self.command, Command::Model | Command::Find);
+        let is_about_models = is_about_members
+            || matches!(
+                self.command,
+                Command::Model | Command::Access | Command::Group | Command::Find
+            );
         if self.module.is_some() && !is_about_models {
             return wrong("the module is written without -m");
         }
         if self.from.is_some() && !is_about_models {
-            return wrong("--from is only for model, field, method and find");
+            return wrong("--from is only for model, field, method, access, group and find");
         }
         if self.with_code && !is_about_members {
             return wrong("--code is only for field and method");
@@ -172,14 +196,18 @@ impl Request {
         if self.with_unchecked && self.command != Command::Check {
             return wrong("--unchecked is only for check");
         }
-        if is_about_members && self.names.is_empty() && self.from.is_none() {
+        if let Some(problem) = self.wrong_access() {
+            return wrong(problem);
+        }
+        let may_be_about_a_module = is_about_members || self.command == Command::Access;
+        if may_be_about_a_module && self.names.is_empty() && self.from.is_none() {
             return wrong("name a model or --from MODULE");
         }
         let (least, most) = match self.command {
             Command::Model | Command::Find => (1, 1),
-            Command::Module => (0, 1),
+            Command::Module | Command::Group => (0, 1),
             Command::Help | Command::Version | Command::Licenses => (0, 0),
-            Command::Field | Command::Method | Command::Check => (0, usize::MAX),
+            Command::Field | Command::Method | Command::Access | Command::Check => (0, usize::MAX),
         };
         if self.names.len() < least {
             return wrong("a word is missing");
@@ -189,8 +217,31 @@ impl Request {
             None => Ok(self),
         }
     }
+
+    /// What does not fit together in a question about groups and access.
+    fn wrong_access(&self) -> Option<&'static str> {
+        let has_groups = !self.groups.is_empty();
+        match self.command {
+            Command::Access if has_groups && self.from.is_some() => Some(
+                "--from tells what is written, --group what follows from all of it, use one of them",
+            ),
+            Command::Access if has_groups && self.names.is_empty() => Some("name a model"),
+            Command::Access if self.from.is_some() && self.names.len() > 1 => Some(NAMED_FIELD),
+            Command::Group if self.from.is_some() && !self.names.is_empty() => {
+                Some("--from is only for the list of groups")
+            }
+            Command::Access => None,
+            _ => has_groups.then_some("--group is only for access"),
+        }
+    }
 }
 
+/// `--from` with a field that is named.
+pub(crate) const NAMED_FIELD: &str = "--from is not for a named field";
+
 fn takes_value(flag: &str) -> bool {
-    matches!(flag, "-m" | "--module" | "--from" | "--odoo" | "--addons")
+    matches!(
+        flag,
+        "-m" | "--module" | "--from" | "--group" | "--odoo" | "--addons"
+    )
 }

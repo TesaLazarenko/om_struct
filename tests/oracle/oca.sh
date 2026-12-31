@@ -29,4 +29,6 @@ PYTHONHASHSEED=0 unshare -rn "$environment/bin/python" tests/oracle/dump.py "$so
     tail -20 target/oracle/oca-errors.log >&2
     exit 1
 }
+"$environment/bin/python" tests/oracle/records.py target/oracle/oca-19.0/records.tsv \
+    "$sources/19.0/odoo/addons" "$sources/19.0/addons" "$oca"/*/
 OM_STRUCT_ODOO_SOURCES=$sources OM_STRUCT_OCA=$oca cargo test --profile quick --test oracle oca_ -- --ignored --nocapture

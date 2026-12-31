@@ -10,6 +10,7 @@ mod scan;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::ptr;
 use std::sync::Arc;
 
 pub(crate) use self::modules::Module;
@@ -154,6 +155,19 @@ impl Project {
             .files_fingerprint(&self.layout.closure(&module.name)))
     }
 
+    /// The same for the files that manifests name in `data`: together with [`Self::fingerprint`]
+    /// it changes whenever groups or access rights may change.
+    ///
+    /// # Errors
+    ///
+    /// The same as for [`Snapshot::view`].
+    pub fn data_fingerprint(&self, module: &str) -> Result<u64, Error> {
+        let module = self.layout.readable(module)?;
+        Ok(self
+            .layout
+            .data_fingerprint(&self.layout.closure(&module.name)))
+    }
+
     /// Reads the manifests again, so that the next snapshot sees new and removed modules.
     ///
     /// # Errors
@@ -174,6 +188,27 @@ impl Project {
 }
 
 impl Layout {
+    /// Whether the same Python files are loaded in the same order. What the manifests say about
+    /// files of data does not matter.
+    pub(crate) fn gives_same_python(&self, other: &Self) -> bool {
+        let module = |(this, other): (&Module, &Module)| {
+            this.name == other.name
+                && this.path == other.path
+                && this.unavailable == other.unavailable
+                && this.manifest.gives_same_python(&other.manifest)
+        };
+        ptr::eq(self, other)
+            || (self.odoo == other.odoo
+                && self.version == other.version
+                && self.order == other.order
+                && self.unreadable == other.unreadable
+                && self
+                    .modules
+                    .values()
+                    .zip(other.modules.values())
+                    .all(module))
+    }
+
     fn read(
         odoo: &Path,
         addons: &[PathBuf],

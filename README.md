@@ -3,12 +3,13 @@
 **Українська** | [English](README.en.md)
 
 Показує, з чого насправді складається модель Odoo: які в неї поля й методи, хто їх додав чи перевизначив, у якому
-порядку працює `super()` і в якому файлі це написано. Читає самі сорці, тож Odoo не запускається й база даних не
-потрібна.
+порядку працює `super()`, хто має доступ до моделі та її записів і в якому файлі це написано. Читає самі сорці, тож Odoo
+не запускається й база даних не потрібна.
 
 **Навіщо це.** Модель в Odoo розкидана по багатьох модулях: `sale.order` доповнюють десятки з них. Пошук по тексту
 знайде всі збіги, але не скаже, які з них бачить ваш модуль, що викличеться першим і чи існує поле в цій версії Odoo.
 `om_struct` відповідає на це за правилами самої Odoo (`_inherit`, `_inherits`, `depends`, порядок завантаження модулів).
+З правами так само: доступ до однієї моделі складають групи, рядки CSV і правила записів з різних модулів.
 
 Підтримуються Odoo 17.0, 18.0, 19.0 і 20.0.
 
@@ -52,6 +53,27 @@ defined in, the first is called first:
   sale  /src/odoo/addons/sale/models/sale_order.py:1237-1241
 ```
 
+**Що може користувач із певною групою.** Відповідь називає кожен дозвіл, правило й обмеження, з яких вона складається:
+
+```bash
+om-struct access crm.lead --group sales_team.group_sale_salesman -m crm
+```
+
+```text
+crm.lead  access of sales_team.group_sale_salesman, seen from crm
+with the implied base.group_no_one, base.group_user
+
+read write create  yes, only some records
+  grants, one is enough:
+    read write create  sales_team.group_sale_salesman  crm.access_crm_lead  /src/odoo/addons/crm/security/ir.model.access.csv:3-3
+  rules of groups, a record needs one of them:
+    read write create unlink  sales_team.group_sale_salesman  only ['|',('user_id','=',user.id),('user_id','=',False)]  crm.crm_rule_personal_lead  /src/odoo/addons/crm/security/crm_security.xml:19-24
+  restrictions for everyone, a record needs all of them:
+    read write create unlink  only [('company_id', 'in', company_ids + [False])]  crm.crm_lead_company_rule  /src/odoo/addons/crm/security/crm_security.xml:26-30
+
+unlink  no, granted to sales_team.group_sale_manager
+```
+
 **Чи всі назви в модулі справді існують.** Зручно після написання коду й під час переходу на нову версію Odoo. Відповідь
 називає файл, рядок і схожі назви:
 
@@ -91,6 +113,10 @@ print(field.argument("string"))  # Customer
 
 for step in order.method("_prepare_invoice").definitions:
     print(step.owner.qualified_name, step.extent)  # клас, файл і рядки
+
+decision = order.decision("unlink", ["sales_team.group_sale_salesman"])
+print(decision.allowed)  # False
+print([group.xmlid for group in decision.granted_to()])  # ['sales_team.group_sale_manager']
 ```
 
 Що таке `snapshot` і `view`, показано [нижче](#як-влаштована-бібліотека). Усі об'єкти й готові приклади описано в
@@ -141,6 +167,8 @@ flowchart LR
     V --> M["Model"]
     M --> F["Field"]
     M --> D["Method"]
+    M --> A["Decision<br/>що можна групі"]
+    V --> G["Group"]
 ```
 
 Той самий `sale.order` у різних модулів різний, тому про модель завжди питають через `View`, погляд конкретного модуля:
@@ -162,8 +190,9 @@ flowchart LR
 ## Чому цьому можна вірити
 
 Тести складають класи **справжньої** Odoo 17-20 і порівнюють їх з відповідями бібліотеки: порядок класів, поля,
-сигнатури методів, параметри полів і рядки у файлах. Те саме зроблено з усіма модулями OCA гілки 19.0. Розбіжностей
-немає, крім кількох названих винятків; числа є в [архітектурі](docs/architecture.md#3-як-це-перевірено).
+сигнатури методів, параметри полів і рядки у файлах. Те саме зроблено з усіма модулями OCA гілки 19.0. Права звірено з
+базами Odoo 17-20: у кожній створено користувача на кожну групу, і сама Odoo сказала, що він може і які записи бачить.
+Розбіжностей немає, крім кількох названих винятків; числа є в [архітектурі](docs/architecture.md#3-як-це-перевірено).
 
 Бібліотеку, пакет і програму перевірено на Linux.
 

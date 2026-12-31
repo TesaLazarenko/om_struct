@@ -10,11 +10,18 @@ Name a model to get a list, name a field or a method to get everything about it.
                                               follows a path as in related and depends; names the wrong step
   om-struct method sale.order                 all its methods, one per line
   om-struct method sale.order write           arguments, decorators and every definition in the order of super()
-  om-struct module sale_stock                 what it depends on, which models it adds and extends
+  om-struct access sale.order                 who may read, write, create, delete it and which records
+  om-struct access sale.order --group GROUP   what a user with this group may do; repeat --group for several
+  om-struct access sale.order margin          who sees the field
+  om-struct access --from sale_stock          all access rights that this module writes
+  om-struct group                             all groups, one per line
+  om-struct group base.group_user             what it implies, grants and shows, who implies it,
+                                              which menus, actions, views and code name it
+  om-struct module sale_stock                 what it depends on, which models and groups it adds and extends
   om-struct field --from sale_stock           all fields that this module writes, in every model
-  om-struct find TEXT                         models, fields and methods with TEXT in the name
+  om-struct find TEXT                         models, fields, methods and groups with TEXT in the name
   om-struct check MODULE                      run it after every change: names that do not exist,
-                                              overrides with another signature
+                                              overrides with another signature, mistakes in access rights
                                               0 problems is not enough: look also at the names to check by hand
 
   -m MODULE      whose point of view: this module and its depends;

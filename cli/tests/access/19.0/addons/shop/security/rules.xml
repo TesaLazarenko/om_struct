@@ -1,0 +1,25 @@
+<odoo>
+    <record id="rule_shelf_company" model="ir.rule">
+        <field name="model_id" ref="model_shop_shelf"/>
+        <field name="domain_force">[('compny_id', 'in', company_ids), ('company_id.nme', '=', 1)]</field>
+    </record>
+    <record id="rule_shelf_shop" model="ir.rule">
+        <field name="model_id" ref="model_shop_shelf"/>
+        <field name="domain_force">[('name', '!=', False)</field>
+    </record>
+    <record id="rule_shelf_global" model="ir.rule">
+        <field name="model_id" ref="model_shop_shelf"/>
+        <field name="groups" eval="[Command.link(ref('group_shop'))]"/>
+        <field name="global" eval="True"/>
+    </record>
+    <record id="rule_shelf_word" model="ir.rule">
+        <field name="model_id" ref="model_shop_shelf"/>
+        <field name="global" ref="group_shop"/>
+    </record>
+    <record id="access_new" model="ir.access">
+        <field name="model_id">shop.shelf</field>
+    </record>
+    <record id="rule_lost" model="ir.rule">
+        <field name="model_id" search="[('model', '=', 'shop.shlf')]"/>
+    </record>
+</odoo>

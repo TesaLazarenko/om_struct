@@ -3,16 +3,17 @@
 **Українська** | [English](README.en.md)
 
 Програма для термінала, яка відповідає, з чого складаються моделі Odoo: які поля й методи має модель, хто їх додав чи
-перевизначив, у якому порядку працює `super()` і де це написано. Вона читає самі сорці, тож Odoo, база даних і Python не
-потрібні. Підтримуються Odoo 17.0, 18.0, 19.0 і 20.0.
+перевизначив, у якому порядку працює `super()`, хто має доступ до моделі та її записів і де це написано. Вона читає самі
+сорці, тож Odoo, база даних і Python не потрібні. Підтримуються Odoo 17.0, 18.0, 19.0 і 20.0.
 
 Нею зручно користуватися і людині, і AI-агенту, який пише модулі. Команда `check` знаходить у модулі назви полів,
-методів і моделей, яких у цій версії Odoo немає.
+методів, моделей і груп, яких у цій версії Odoo немає, та помилки у файлах прав.
 
 Коли вона стане в пригоді:
 
 - **Перевизначаєте метод** і хочете знати, хто ще його змінює, у якому порядку і з якими аргументами.
 - **Пишете `depends`, `related` чи домен** і не певні, чи є таке поле і чи бачить його ваш модуль.
+- **Налаштовуєте права** або шукаєте, звідки взявся `AccessError`: що дозволено групі й за яким записом.
 - **Переносите модуль на нову версію Odoo** і шукаєте назви, які зникли або змінилися.
 - **Пише код AI-агент**, і ви не хочете, щоб він вгадував назви полів.
 
@@ -24,6 +25,7 @@
 - [Установлення](#установлення)
 - [Де лежать Odoo й модулі](#де-лежать-odoo-й-модулі)
 - [Команди](#команди)
+- [Групи й права](#групи-й-права)
 - [Перевірка модуля](#перевірка-модуля)
 - [Для AI-агентів](#для-ai-агентів)
 
@@ -86,16 +88,23 @@ om-struct module my_module
 | `om-struct field sale.order partner_id.country_id.code` | те саме в кінці шляху; називає хибний крок |
 | `om-struct method sale.order` | усі методи, по рядку на кожен |
 | `om-struct method sale.order write` | аргументи, декоратори й усі визначення в порядку `super()` |
-| `om-struct module sale_stock` | залежності модуля і які моделі він додає чи розширює |
+| `om-struct access sale.order` | хто може читати, змінювати, створювати й видаляти записи моделі та які саме |
+| `om-struct access sale.order --group ГРУПА` | що може користувач із цією групою; для кількох груп повторіть `--group` |
+| `om-struct access sale.order margin` | хто бачить поле |
+| `om-struct access --from sale_stock` | усі права, які пише модуль |
+| `om-struct group` | усі групи, по рядку на кожну |
+| `om-struct group base.group_user` | що група включає, що дозволяє й показує, хто включає її |
+| `om-struct module sale_stock` | залежності модуля, які моделі й групи він додає чи розширює |
 | `om-struct field --from sale_stock` | усі поля, які пише модуль, в усіх моделях |
-| `om-struct find warehouse` | моделі, поля й методи з цим текстом у назві |
-| `om-struct check my_module` | назви, яких не існує, і несумісні перевизначення |
+| `om-struct find warehouse` | моделі, поля, методи й групи з цим текстом у назві |
+| `om-struct check my_module` | назви, яких не існує, несумісні перевизначення й помилки в правах |
 | `om-struct check` | те саме для всіх ваших модулів у поточному каталозі, наприклад у CI |
 
 | Параметр | Що робить |
 |---|---|
 | `-m МОДУЛЬ` | назва модуля або шлях до його каталогу; відповідає так, як модель бачить цей модуль: лише він і його залежності. Без нього береться модуль поточного каталогу, а якщо каталог не в модулі, усі модулі |
 | `--from МОДУЛЬ` | лише те, що написано в цьому модулі |
+| `--group ГРУПА` | в `access`: зовнішній id групи, яку має користувач; можна повторювати |
 | `--code` | додає код названих полів і методів |
 | `--unchecked` | у `check`: показує й решту місць, які не вдалося перевірити |
 
@@ -123,6 +132,55 @@ defined in, the first is called first:
 
 Повна довідка: `om-struct help`.
 
+## Групи й права
+
+```bash
+om-struct access crm.lead -m crm
+```
+
+Відповідь перелічує все, що вирішує доступ до моделі: дозволи, правила груп, обмеження для всіх і поля, видимі лише
+деяким групам. Біля кожного рядка стоїть зовнішній id і місце у файлі. Тут же готовий `model_id` для вашого CSV.
+
+З `--group` ви отримуєте висновок: що може користувач, який має саме ці групи й усі включені в них.
+
+```bash
+om-struct access crm.lead --group sales_team.group_sale_salesman -m crm
+```
+
+```text
+crm.lead  access of sales_team.group_sale_salesman, seen from crm
+with the implied base.group_no_one, base.group_user
+
+read write create  yes, only some records
+  grants, one is enough:
+    read write create  sales_team.group_sale_salesman  crm.access_crm_lead  /src/odoo/addons/crm/security/ir.model.access.csv:3-3
+  rules of groups, a record needs one of them:
+    read write create unlink  sales_team.group_sale_salesman  only ['|',('user_id','=',user.id),('user_id','=',False)]  crm.crm_rule_personal_lead  /src/odoo/addons/crm/security/crm_security.xml:19-24
+  restrictions for everyone, a record needs all of them:
+    read write create unlink  only [('company_id', 'in', company_ids + [False])]  crm.crm_lead_company_rule  /src/odoo/addons/crm/security/crm_security.xml:26-30
+
+unlink  no, granted to sales_team.group_sale_manager
+```
+
+- **`yes, only some records`** означає, що модель відкрита, а які саме записи видно, кажуть домени нижче.
+- **`no, granted to …`** називає групи, які цю дію відкривають, самі або разом із названими. Якщо однієї групи мало,
+  відповідь перелічує моделі й групи для кожної: `a user needs a group for each`.
+- Кожен користувач Odoo належить до однієї з груп `base.group_user`, `base.group_portal` або `base.group_public`. Якщо
+  ваша група жодної з них не включає, програма попросить додати потрібну ще одним `--group`.
+- **Поля.** Окреме поле питають за назвою: `om-struct access sale.order margin --group …`. Відповідь показує й вигляди,
+  де поле видно не всім через `groups`: у самому вигляді його тоді немає, хоча прочитати його можна.
+- **`decided in code too`** і **`not certain`** показують місця, де доступ вирішує ще й код: перевизначений
+  `_check_access`, `create` чи `write`, які кидають `AccessError` самі або в методі, який викликають, `_search`, який
+  шукає суперкористувачеві більше, обчислений домен, хук установлення. Подивіться на ці рядки самі. Якщо дію
+  дозволено, але про неї вирішує ще й код, висновок закінчується на `but code decides too`.
+- **`switched by code`** це записи, які функція вмикає або вимикає під час роботи.
+
+`om-struct group base.group_user` показує групу з другого боку: що вона включає, хто включає її, які дозволи, правила й
+поля вона має. Далі йдуть місця, де групу названо: меню, серверні дії, вигляди, користувачі з файлів даних і код. Біля
+рядка вигляду стоїть елемент, наприклад `40 button action_lock`, `hides` означає, що групі його не видно, а
+`takes it from`, що спадкоємець вигляду прибирає групу з `groups` елемента. З цього видно, що ще зміниться, коли дати
+групу користувачеві. Відповіді описують модулі одразу після встановлення, без змін, зроблених у налаштуваннях бази.
+
 ## Перевірка модуля
 
 ```bash
@@ -130,29 +188,40 @@ om-struct check my_module
 ```
 
 ```text
-my_module: 1 problem in 30 fields and methods, 1 name to check by hand
+my_module: 2 problems in 30 fields and methods and 4 access records, 1 name to check by hand
 addons/my_module/models/sale.py:38  .rounding: uom.uom has no rounding; similar: round
+addons/my_module/security/ir.model.access.csv:3  group_id:id: no group sales_team.group_sale_salesmen; similar: sales_team.group_sale_salesman, sales_team.group_sale_manager, sales_team.group_sale_salesman_all_leads
 check by hand, the model is not evident and nothing in sight has the name:
 addons/my_module/models/zone.py:21  user.groups_id; similar: group_id, group_ids
 not checked, the model is not evident but the name exists elsewhere: 2, listed by om-struct check my_module --unchecked
-never checked: tests, names of arguments in overrides, views and data files
+never checked: tests, names of arguments in overrides, views and files of data except names of groups and access rights
 ```
 
 - **Помилки** — це назви, яких справді немає: в аргументах полів, декораторах, коді методів, контролерів і функцій, у
   доменах, списках полів і ключах `create` та `write`, написаних просто у виклику, а також у `_order`, `_rec_name` та
   `_inherits`. Сюди входять і перевизначення, які не приймають аргументів попереднього методу, і хибні виклики
   `super()`. Якщо назву додає інший модуль, відповідь каже який.
-- **Перевірити вручну** треба там, де з коду не видно моделі, наприклад коли `user` — параметр методу, а такої назви ніде
-  немає. Часто це об'єкти сторонніх бібліотек, але саме тут ховаються назви зі старої версії Odoo. На код завершення
-  вони не впливають. У контролерах і функціях поза моделями такі місця не показуються.
+- **У файлах прав** `check` знаходить моделі без жодного дозволу, групи й поля в доменах, яких немає, хибні `model_id`
+  та операції, групу, на яку посилаються до її створення, дозвіл для всіх разом з відвідувачами сайту, групу, що включає
+  дві взаємно виключні, файл, забутий у `data` маніфесту, зміну групи чи правила іншого модуля, яких там немає, і записи
+  моделей іншої версії Odoo. Сюди входять і порожні обов'язкові поля, повторений id, рядок CSV, у якому комірок більше
+  або менше, ніж у заголовку, колонки `group_id` і `model_id` без `:id` та значення, яких Odoo не прийме.
+- **У доменах прав** він перевіряє назви (`uid` там немає, є `user.id`), поля користувача, оператори, кількість умов
+  після `&`, `|` та `!` і частини кожної умови.
+- **Групи, яких немає,** `check` шукає також у меню, діях, виглядах і викликах `has_group` у Python та JavaScript: Odoo
+  про таку помилку мовчить, а кнопка чи перевірка просто не працює. Те саме з `has_group` у доменах прав і з групою,
+  названою без модуля: `group_user` замість `base.group_user`.
+- **Перевірити вручну** треба там, де з коду не видно моделі, наприклад коли `user` — параметр методу, а такої назви
+  ніде немає. Часто це об'єкти сторонніх бібліотек, але саме тут ховаються назви зі старої версії Odoo. На код
+  завершення вони не впливають. У контролерах і функціях поза моделями такі місця не показуються.
 - Якщо бракує залежності або файл не вдалося розібрати, відповідь починається з `not fully checked` і причини. Частину
   помилок тоді не видно, тож спершу усуньте причину, наприклад додайте каталог із потрібним модулем до `addons`.
 
 Коли метод сам перевіряє, чи є назва або чи встановлено модуль (`hasattr`, `'x' in self._fields`,
 `_get('stock').state`), `check` йому вірить.
 
-`check` читає Python-код модуля; разом із ним запускайте й тести. У самій Odoo 17-20 він знаходить від 97 до 133 помилок
-на версію: здебільшого це код, який спирається на модуль поза `depends`, але є й справжні хиби.
+`check` читає Python-код і права модуля; разом із ним запускайте й тести. У самій Odoo 17-20 він знаходить приблизно
+100-140 помилок на версію: здебільшого це код, який спирається на модуль поза `depends`, але є й справжні хиби.
 
 ## Для AI-агентів
 
@@ -168,8 +237,8 @@ curl -fL --create-dirs -o ~/.claude/skills/om-struct/SKILL.md https://raw.github
 
 ```text
 - `om-struct` shows what Odoo models consist of, as a module sees them through its depends. Ask it before you use or
-  override a field or a method, instead of searching the sources; start with `om-struct help`.
-- After every change of Python code run `om-struct check MODULE`. Look also at the names to check by hand.
+  override a field or a method, or write access rights, instead of searching the sources; start with `om-struct help`.
+- After every change of Python code or access rights run `om-struct check MODULE`. Look also at the names to check by hand.
 ```
 
 Усю інструкцію агент прочитає з `om-struct help`. У Claude Code, щоб він не питав дозволу щоразу, додайте

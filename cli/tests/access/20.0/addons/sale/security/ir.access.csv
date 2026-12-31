@@ -1,0 +1,9 @@
+id,name,model_id,group_id/id,operation,domain,active
+access_order_own,own orders,sale.order,group_salesman,cru,"[('user_id', '=', user.id)]",1
+access_order_manager,order manager,sale.order,group_manager,crud,,1
+access_order_portal,order portal,sale.order,base.group_portal,r,"[('partner_id', 'access', 'read')]",1
+rule_archive,archive,sale.order,,ru,"[('name', '!=', 'old')]",0
+rule_order_partner,orders with a partner,sale.order,,crud,"[('partner_id', '!=', False)]",1
+access_product,product,sale.product,group_salesman,crud,,1
+access_template,template,sale.template,group_salesman,r,"[('title', '!=', False)]",1
+access_template_manager,template manager,sale.template,group_manager,crud,,1

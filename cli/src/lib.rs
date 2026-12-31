@@ -3,12 +3,15 @@
 
 //! What the program `om-struct` answers, without printing.
 
+mod access;
 mod arguments;
 mod check;
 mod field;
 mod files;
 mod find;
+mod group;
 mod listing;
+mod members;
 mod method;
 mod model;
 mod module;
@@ -95,6 +98,8 @@ fn answer(words: &[String], current: &Path, home: Option<&Path>) -> Result<Outpu
         Command::Model => model::answer(&seen, &request),
         Command::Field => field::answer(&seen, &request)?,
         Command::Method => method::answer(&seen, &request)?,
+        Command::Access => access::answer(&seen, &request)?,
+        Command::Group => group::answer(&seen, &request),
         Command::Find => find::answer(&seen, &request),
         _ => module::answer(&seen)?,
     };

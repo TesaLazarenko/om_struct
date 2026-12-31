@@ -16,7 +16,7 @@ use om_struct_cli::run;
 const STEP: usize = 40;
 /// At most this many problems: about a tenth more than when this was written and all were read.
 const PROBLEMS_AT_MOST: [(&str, usize); 4] =
-    [("17.0", 115), ("18.0", 150), ("19.0", 125), ("20.0", 105)];
+    [("17.0", 115), ("18.0", 150), ("19.0", 125), ("20.0", 115)];
 
 #[cfg(test)]
 fn sources(version: &str) -> PathBuf {

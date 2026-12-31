@@ -6,14 +6,18 @@
 //! An object of Python cannot borrow, so it owns a cheap copy of a view or a snapshot together
 //! with the names that find the same thing again.
 
+mod access;
+mod decision;
 mod definition;
 mod errors;
 mod gap;
+mod group;
 mod kinds;
 mod lookup;
 mod place;
 mod problem;
 mod project;
+mod record;
 mod signature;
 mod value;
 mod view;
@@ -26,17 +30,23 @@ mod _native {
     const __version__: &str = env!("CARGO_PKG_VERSION");
 
     #[pymodule_export]
+    use crate::access::{AccessCondition, AccessRecord, Visibility};
+    #[pymodule_export]
+    use crate::decision::{Decision, ParentDecision, RecordFilter};
+    #[pymodule_export]
     use crate::definition::{
         Decorator, Definition, FieldFacts, MemberDefinition, MethodFacts, Module,
     };
     #[pymodule_export]
     use crate::errors::{
-        ChangedFileError, NotOdooError, OmStructError, UnknownModuleError,
-        UnreadableDirectoryError, UnreadableFileError, UnreadableManifestError,
+        ChangedFileError, ExclusiveGroupsError, NotOdooError, OmStructError, UnknownGroupError,
+        UnknownModuleError, UnreadableDirectoryError, UnreadableFileError, UnreadableManifestError,
         UnsupportedVersionError,
     };
     #[pymodule_export]
     use crate::gap::Gap;
+    #[pymodule_export]
+    use crate::group::{Group, GroupField, GroupLink, GroupSwitch, GroupUse, RecordName};
     #[pymodule_export]
     use crate::lookup::Lookup;
     #[pymodule_export]
@@ -45,6 +55,8 @@ mod _native {
     use crate::problem::Problem;
     #[pymodule_export]
     use crate::project::{Project, Snapshot};
+    #[pymodule_export]
+    use crate::record::{LinkCommand, RecordDefinition, RecordField, RecordValue};
     #[pymodule_export]
     use crate::signature::{Parameter, Signature};
     #[pymodule_export]

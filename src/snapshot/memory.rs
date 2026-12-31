@@ -6,6 +6,9 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::SnapshotData;
+use super::code::CodeCache;
+use super::data::LazyRecords;
+use super::group_uses::{GroupNameCache, LazyNames};
 use super::loader::{Loaded, Loader};
 use super::prefetch::with_prefetch;
 use super::read_facts::read_facts;
@@ -13,12 +16,15 @@ use super::redo::load_again;
 use super::source::{Source, Sources, changed};
 use crate::file_cache::FileCache;
 use crate::project::Layout;
-use crate::syntax::{FileFacts, Shared};
+use crate::syntax::{DataFacts, FileFacts, Shared};
 use crate::threads;
 
 #[derive(Debug, Default)]
 pub(crate) struct Memory {
     files: FileCache<FileFacts>,
+    data_files: Arc<FileCache<DataFacts>>,
+    code_files: CodeCache,
+    group_names: GroupNameCache,
     /// The result of the last loading, from which the next one starts.
     last: Mutex<Option<SnapshotData>>,
 }
@@ -32,15 +38,19 @@ impl Memory {
         let data = SnapshotData {
             layout: Arc::clone(layout),
             loaded,
+            records: Arc::new(LazyRecords::new(&self.data_files)),
+            code: Arc::clone(&self.code_files),
+            access: Arc::default(),
+            group_names: Arc::new(LazyNames::new(&self.group_names)),
         };
         *self.last() = Some(data.clone());
         data
     }
 
-    /// The last result, if it came from the same modules; another one is let go.
+    /// The last result, if the Python files of the same modules gave it; another one is let go.
     fn last_of(&self, layout: &Arc<Layout>) -> Option<Arc<Loaded>> {
         let mut last = self.last();
-        drop(last.take_if(|last| !Arc::ptr_eq(&last.layout, layout)));
+        drop(last.take_if(|last| !last.layout.gives_same_python(layout)));
         last.as_ref().map(|last| Arc::clone(&last.loaded))
     }
 

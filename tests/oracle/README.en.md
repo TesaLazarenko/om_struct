@@ -4,8 +4,8 @@
 
 `dump.py` imports the real Odoo, builds the classes of models without a database and writes the result to files.
 `tests/oracle.rs` compares the answers of the library with them. `cli/tests/odoo.rs` checks the program `om-struct` over
-the same sources: whether its lists are complete and whether `check` finds no more problems in Odoo itself. The files are not kept in the repository: they are in
-`target/oracle/`. What is compared and with which result is described in the
+the same sources: whether its lists are complete and whether `check` finds no more problems in Odoo itself. The files
+are not kept in the repository: they are in `target/oracle/`. What is compared and with which result is described in the
 [architecture](../../docs/architecture.en.md#3-how-it-is-checked).
 
 ## How to run it
@@ -46,6 +46,39 @@ Then run the comparison:
 sh tests/oracle/oca.sh /path/to/sources .sources/oca/19.0
 ```
 
+## Access rights
+
+`access.sh` compares access rights with a database of the real Odoo. It needs Docker with the images `odoo` of the
+version and `postgres:17`.
+
+```bash
+sh tests/oracle/access.sh /path/to/sources 19.0
+```
+
+The script installs applications into a database, `tests/access.rs` writes what the library says about the same modules,
+and `access.py` adds demo data, creates a user for every group and compares:
+
+- groups and access records;
+- what `has_access` says about every operation on every model;
+- which fields are visible;
+- which records `_filtered_access` leaves;
+- whether a record may be created together with its parent of `_inherits`.
+
+The first run takes 5-10 minutes. The installed database is kept in `target/oracle/access/<name>/complete.dump`, so the
+next runs only compare; to install it anew, delete this file. The script removes its containers itself.
+
+The summary is beside it in `result.txt`: `compared` is how much was compared, `different` are differences, `uncertain`
+are differences that the library itself warned about, `skipped` is where an error in the code of Odoo stopped the
+comparison. The script fails if there is a `different` line, if noticeably less than usual was compared for the usual
+set of applications, or if nothing was compared for another one.
+
+For modules of OCA give a name of the run, a directory that holds **only** the chosen modules and their list with
+commas:
+
+```bash
+sh tests/oracle/access.sh /path/to/sources 19.0 oca /path/to/modules dms,helpdesk_mgmt
+```
+
 ## What `dump.py` writes
 
 The files are in `target/oracle/<version>/`, their columns are separated by tabs.
@@ -59,6 +92,7 @@ The files are in `target/oracle/<version>/`, their columns are separated by tabs
 | `models.tsv` | a model, views, kind, order of classes, delegated fields; equal results are put into one line |
 | `fields.tsv` | final parameters of every field when everything is installed |
 | `errors.txt`, `field-errors.txt` | what could not be built without a database |
+| `records.tsv` | groups and access records from files of data; written by `records.py`, a separate reader on `expat` and `csv` |
 
 Marks in the files:
 

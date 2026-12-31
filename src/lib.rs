@@ -10,6 +10,10 @@
 //! Start with [`Project::open`], take a [`Snapshot`] of all files and ask it for a [`View`] of a
 //! module.
 
+/// For the program `om-struct`, not a part of the interface.
+#[doc(hidden)]
+pub mod threads;
+
 mod c3;
 mod digest;
 mod error;
@@ -23,12 +27,12 @@ mod model_name;
 mod problem;
 mod project;
 mod python_files;
+mod record;
 mod rules;
 mod signature;
 mod snapshot;
 mod syntax;
 mod text;
-mod threads;
 mod value;
 mod view;
 
@@ -39,17 +43,21 @@ pub use crate::member::{Binding, Decorator, FieldFacts, MemberContent, MethodFac
 pub use crate::model_name::ModelName;
 pub use crate::problem::Problem;
 pub use crate::project::{Project, Unavailability};
+pub use crate::record::{ACCESS_MODELS, LinkCommand, RecordAction, RecordValue};
 pub use crate::rules::Version;
 pub use crate::signature::{Parameter, ParameterKind, Signature};
 pub use crate::snapshot::{
-    Definition, DefinitionRef, Extent, MemberDefinitionRef, ModuleRef, Snapshot,
+    Definition, DefinitionRef, Extent, GroupUse, MemberDefinitionRef, ModuleRef, RecordDefinition,
+    RecordDefinitionRef, RecordField, Snapshot,
 };
-pub use crate::syntax::AutoInstall;
+pub use crate::syntax::{AutoInstall, GroupUseKind, LineProblem};
 pub use crate::text::{Location, Name, Span};
 pub use crate::value::{Argument, Value};
 pub use crate::view::{
-    AttributeRef, Delegation, FieldRef, Linearization, MemberRef, MethodRef, ModelKind, ModelRef,
-    View,
+    AccessCondition, AccessRecord, AccessRef, AccessRole, AttributeRef, Decision, Delegation,
+    Denial, FieldRef, GroupField, GroupLink, GroupRef, GroupSwitch, Linearization, MemberRef,
+    MethodRef, ModelKind, ModelRef, Operation, Outcome, ParentDecision, RecordFilter, RecordName,
+    View, Visibility,
 };
 
 /// Compiles the examples of the README.

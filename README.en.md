@@ -3,13 +3,14 @@
 [Українська](README.md) | **English**
 
 Shows what an Odoo model really consists of: which fields and methods it has, who added or overrides them, in which
-order `super()` works and in which file it is written. It reads the sources alone: Odoo is not started and no database
-is needed.
+order `super()` works, who has access to the model and its records, and in which file it is written. It reads the
+sources alone: Odoo is not started and no database is needed.
 
 **Why.** A model in Odoo is spread over many modules: dozens of them extend `sale.order`. A text search finds all
 matches, but does not tell which of them your module sees, what is called first and whether a field exists in this
 version of Odoo. `om_struct` answers that by the rules of Odoo itself (`_inherit`, `_inherits`, `depends`, the order of
-loading modules).
+loading modules). Access rights are the same: groups, CSV lines and record rules of different modules make up the access
+to one model.
 
 Odoo 17.0, 18.0, 19.0 and 20.0 are supported.
 
@@ -53,6 +54,27 @@ defined in, the first is called first:
   sale  /src/odoo/addons/sale/models/sale_order.py:1237-1241
 ```
 
+**What a user with a certain group may do.** The answer names every grant, rule and restriction that it is made of:
+
+```bash
+om-struct access crm.lead --group sales_team.group_sale_salesman -m crm
+```
+
+```text
+crm.lead  access of sales_team.group_sale_salesman, seen from crm
+with the implied base.group_no_one, base.group_user
+
+read write create  yes, only some records
+  grants, one is enough:
+    read write create  sales_team.group_sale_salesman  crm.access_crm_lead  /src/odoo/addons/crm/security/ir.model.access.csv:3-3
+  rules of groups, a record needs one of them:
+    read write create unlink  sales_team.group_sale_salesman  only ['|',('user_id','=',user.id),('user_id','=',False)]  crm.crm_rule_personal_lead  /src/odoo/addons/crm/security/crm_security.xml:19-24
+  restrictions for everyone, a record needs all of them:
+    read write create unlink  only [('company_id', 'in', company_ids + [False])]  crm.crm_lead_company_rule  /src/odoo/addons/crm/security/crm_security.xml:26-30
+
+unlink  no, granted to sales_team.group_sale_manager
+```
+
 **Whether all names in a module really exist.** Handy after writing code and when moving to a new version of Odoo. The
 answer gives the file, the line and similar names:
 
@@ -92,6 +114,10 @@ print(field.argument("string"))  # Customer
 
 for step in order.method("_prepare_invoice").definitions:
     print(step.owner.qualified_name, step.extent)  # the class, the file and the lines
+
+decision = order.decision("unlink", ["sales_team.group_sale_salesman"])
+print(decision.allowed)  # False
+print([group.xmlid for group in decision.granted_to()])  # ['sales_team.group_sale_manager']
 ```
 
 What `snapshot` and `view` are is shown [below](#how-the-library-is-arranged). All objects and ready examples are in the
@@ -142,6 +168,8 @@ flowchart LR
     V --> M["Model"]
     M --> F["Field"]
     M --> D["Method"]
+    M --> A["Decision<br/>what a group may do"]
+    V --> G["Group"]
 ```
 
 The same `sale.order` differs from module to module, so a model is always asked for through the `View` of a certain
@@ -165,7 +193,9 @@ model, or the field may have been created in the database (`x_…`).
 
 The tests build the classes of the **real** Odoo 17-20 and compare them with the answers of the library: the order of
 classes, fields, signatures of methods, parameters of fields and lines in files. The same was done with all modules of
-OCA for 19.0. There are no differences apart from a few named exceptions; the numbers are in the
+OCA for 19.0. Access rights are compared with databases of Odoo 17-20: each has a user for every group, and Odoo itself
+told what the user may do and which records are visible. There are no differences apart from a few named exceptions; the
+numbers are in the
 [architecture](docs/architecture.en.md#3-how-it-is-checked).
 
 The library, the package and the program are tested on Linux.
@@ -202,8 +232,8 @@ Odoo](tests/oracle/README.en.md).
 
 ### A new release
 
-1. Raise `version` in `Cargo.toml`, write the same version into the commands `pip install` of `README` and `python/README`
-   in both languages (a test reminds of it) and commit the change together with `Cargo.lock`.
+1. Raise `version` in `Cargo.toml`, write the same version into the commands `pip install` of `README` and
+   `python/README` in both languages (a test reminds of it) and commit the change together with `Cargo.lock`.
 2. Make a tag with the same version, for example `v0.4.0`, and push it.
 
 GitHub Actions checks the code, builds the Python packages and the program `om-struct` for Linux, runs the tests on them

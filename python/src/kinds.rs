@@ -44,6 +44,29 @@ impl From<om_struct::ModelKind> for EnumMember {
     }
 }
 
+impl From<om_struct::Operation> for EnumMember {
+    fn from(operation: om_struct::Operation) -> Self {
+        let name = match operation {
+            om_struct::Operation::Read => "READ",
+            om_struct::Operation::Write => "WRITE",
+            om_struct::Operation::Create => "CREATE",
+            om_struct::Operation::Unlink => "UNLINK",
+        };
+        Self("Operation", name)
+    }
+}
+
+impl From<om_struct::AccessRole> for EnumMember {
+    fn from(role: om_struct::AccessRole) -> Self {
+        let name = match role {
+            om_struct::AccessRole::Grant => "GRANT",
+            om_struct::AccessRole::GroupRule => "GROUP_RULE",
+            om_struct::AccessRole::GlobalRule => "GLOBAL_RULE",
+        };
+        Self("AccessRole", name)
+    }
+}
+
 impl From<om_struct::Binding> for EnumMember {
     fn from(binding: om_struct::Binding) -> Self {
         let name = match binding {

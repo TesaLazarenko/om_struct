@@ -31,6 +31,25 @@ class Order(models.Model):
         return {}
 """
 
+GROUPS = """<odoo>
+    <record id="group_sale_salesman" model="res.groups"><field name="name">User</field></record>
+    <record id="group_sale_manager" model="res.groups"><field name="name">Manager</field></record>
+</odoo>
+"""
+ACCESS = """id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+user,user,{module}.model_sale_order,group_sale_salesman,1,1,1,0
+manager,manager,{module}.model_sale_order,group_sale_manager,1,1,1,1
+"""
+
+
+def with_access(sources: Sources, module: str) -> None:
+    """The module `sales_team` with rights to the model `sale.order` of another module."""
+    sources.module("sales_team", [module], "")
+    manifest = f"{{'depends': [{module!r}], 'data': ['groups.xml', 'ir.model.access.csv']}}\n"
+    sources.file("odoo/addons/sales_team/__manifest__.py", manifest)
+    sources.file("odoo/addons/sales_team/groups.xml", GROUPS)
+    sources.file("odoo/addons/sales_team/ir.model.access.csv", ACCESS.format(module=module))
+
 
 def example(document: str) -> str:
     """All pieces of Python of a document as one program."""
@@ -92,15 +111,19 @@ def test_the_package_to_install_is_of_this_version(document: str, language: str)
 
 
 def test_main_example_runs(sources: Sources) -> None:
-    sources.module("sale_stock", ["base"], MODELS)
+    sources.module("sale", ["base"], MODELS)
+    with_access(sources, "sale")
+    sources.module("sale_stock", ["sales_team"], "")
     lines = run(sources, example("README.md"))
     assert lines[:2] == ["many2one res.partner", "Customer"]
-    assert lines[2].startswith("odoo.addons.sale_stock.models.Order ")
+    assert lines[2].startswith("odoo.addons.sale.models.Order ")
+    assert lines[3:] == ["False", "['sales_team.group_sale_manager']"]
 
 
 def test_example_runs(sources: Sources) -> None:
     sources.module("sale", ["base"], MODELS)
-    sources.module("sale_extra", ["sale"], "")
+    with_access(sources, "sale")
+    sources.module("sale_extra", ["sales_team"], "")
     lot = MODELS.replace("sale.order", "stock.lot")
     sources.module("stock", ["base"], lot)
     code = example("python/README.md")
@@ -108,6 +131,8 @@ def test_example_runs(sources: Sources) -> None:
     code += 'print(missing_depends(view, "sale.order"), missing_depends(view, "stock.lot"))\n'
     code += 'print(check_path(view, "sale.order", "partner_id.nope"))\n'
     code += 'print(check_path(view, "sale.order", "nope"))\n'
+    code += 'print(explain(order, "write", ["sales_team.group_sale_salesman"]))\n'
+    code += 'print(explain(order, "unlink", ["sales_team.group_sale_salesman"]))\n'
     lines = run(sources, code)
     assert lines[0].startswith("many2one res.partner ")
     assert lines[1] == "(self, force=False)"
@@ -115,7 +140,10 @@ def test_example_runs(sources: Sources) -> None:
     assert lines[3] == "такої назви немає"
     assert lines[4].startswith("# ")
     assert lines[4].endswith("models.py:10-11")
-    assert lines[5:] == [
+    assert lines[10].startswith("grant sales_team.user None ")
+    assert lines[10].endswith("ir.model.access.csv:2")
+    assert lines[11:] == ["unlink on sale.order is granted to sales_team.group_sale_manager"]
+    assert lines[5:10] == [
         "    def action_confirm(self, force=False):",
         "        return True",
         "[] ['stock']",

@@ -1,0 +1,5 @@
+<odoo>
+    <record id="rule_shelf_portal" model="ir.rule">
+        <field name="model_id" ref="model_shop_shelf"/>
+    </record>
+</odoo>

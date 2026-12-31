@@ -160,13 +160,37 @@ pub(crate) struct CallFacts {
     pub(crate) has_unpack: bool,
 }
 
-/// The part of `__manifest__.py` that decides which modules are loaded and in what order.
+/// The part of `__manifest__.py` that decides which modules and files are loaded and in what order.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ManifestFacts {
     pub(crate) depends: Vec<Name>,
     pub(crate) installable: bool,
     pub(crate) auto_install: AutoInstall,
     pub(crate) version: Option<Name>,
+    /// Files of data in the order of loading.
+    pub(crate) data: Vec<Name>,
+    /// The function that runs before the module is installed.
+    pub(crate) pre_init_hook: Option<Name>,
+    /// The function that runs after its files of data.
+    pub(crate) post_init_hook: Option<Name>,
+    /// The function that runs when the module is removed.
+    pub(crate) uninstall_hook: Option<Name>,
+    pub(crate) category: Option<Name>,
+}
+
+impl ManifestFacts {
+    /// The functions that run when the module is installed.
+    pub(crate) fn hooks(&self) -> impl Iterator<Item = &Name> {
+        self.pre_init_hook.iter().chain(&self.post_init_hook)
+    }
+
+    /// Whether nothing differs but what the manifest says about files of data.
+    pub(crate) fn gives_same_python(&self, other: &Self) -> bool {
+        self.depends == other.depends
+            && self.installable == other.installable
+            && self.auto_install == other.auto_install
+            && self.version == other.version
+    }
 }
 
 /// When Odoo installs a module by itself.
@@ -180,7 +204,10 @@ pub enum AutoInstall {
 
 /// Why a text cannot be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LineProblem {
-    pub(crate) line: u32,
-    pub(crate) message: Name,
+#[non_exhaustive]
+pub struct LineProblem {
+    /// The line, counted from 1.
+    pub line: u32,
+    /// What is wrong.
+    pub message: Name,
 }

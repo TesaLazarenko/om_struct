@@ -1,0 +1,5 @@
+<odoo>
+    <record id="base.group_user" model="res.groups">
+        <field name="implied_ids" eval="[Command.link(ref('sale.group_discount'))]"/>
+    </record>
+</odoo>

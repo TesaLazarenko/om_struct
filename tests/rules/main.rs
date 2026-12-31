@@ -3,6 +3,7 @@
 
 //! The rules of Odoo on small sources, one test per rule.
 
+mod access;
 mod arguments;
 mod classes;
 mod constants;

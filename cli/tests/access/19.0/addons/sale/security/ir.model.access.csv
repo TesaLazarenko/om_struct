@@ -1,0 +1,8 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_order_salesman,order salesman,model_sale_order,group_salesman,1,1,1,0
+access_order_manager,order manager,model_sale_order,group_manager,1,1,1,1
+access_order_portal,order portal,model_sale_order,base.group_portal,1,0,0,0
+access_product,product,model_sale_product,group_salesman,1,1,1,0
+access_template,template,model_sale_template,group_salesman,1,0,0,0
+access_template_manager,template manager,model_sale_template,group_manager,1,1,1,1
+access_log,log,model_sale_log,,0,0,0,0

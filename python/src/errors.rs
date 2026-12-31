@@ -57,6 +57,20 @@ create_exception!(
     "The file cannot be read any more."
 );
 
+create_exception!(
+    om_struct,
+    UnknownGroupError,
+    OmStructError,
+    "No visible module has this group."
+);
+
+create_exception!(
+    om_struct,
+    ExclusiveGroupsError,
+    OmStructError,
+    "No user has these groups together."
+);
+
 pub(crate) fn to_exception(error: &om_struct::Error) -> PyErr {
     let message = error.to_string();
     match error {
@@ -67,6 +81,8 @@ pub(crate) fn to_exception(error: &om_struct::Error) -> PyErr {
         om_struct::Error::UnreadableManifest { .. } => UnreadableManifestError::new_err(message),
         om_struct::Error::ChangedFile { .. } => ChangedFileError::new_err(message),
         om_struct::Error::UnreadableFile { .. } => UnreadableFileError::new_err(message),
+        om_struct::Error::UnknownGroup { .. } => UnknownGroupError::new_err(message),
+        om_struct::Error::ExclusiveGroups { .. } => ExclusiveGroupsError::new_err(message),
         _ => OmStructError::new_err(message),
     }
 }

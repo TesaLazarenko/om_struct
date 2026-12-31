@@ -4,8 +4,12 @@
 //! The only place that knows the parser: turns a text into facts.
 
 mod class_body;
+mod code_facts;
+mod data;
 mod evaluate;
 mod facts;
+mod followed;
+mod group_names;
 mod known_values;
 mod manifest;
 mod module_body;
@@ -21,10 +25,22 @@ use ruff_python_ast::{ModModule, PySourceType, PythonVersion};
 use ruff_python_parser::{ParseOptions, Parsed, parse_unchecked};
 use ruff_text_size::Ranged;
 
+pub(crate) use self::code_facts::{
+    CodeFacts, Effect, FunctionFacts, Unpacked, may_switch, parse_code, unpacked_values,
+};
+pub(crate) use self::data::{
+    DataCall, DataFacts, RecordFacts, WhenAbsent, WrittenField, is_data_file, parse_data,
+    record_in_code,
+};
 pub use self::facts::AutoInstall;
+pub use self::facts::LineProblem;
 pub(crate) use self::facts::{
-    Breakage, CallFacts, ClassFacts, Condition, FileFacts, LineProblem, ManifestFacts, Statement,
-    Step, WrittenMembers,
+    Breakage, CallFacts, ClassFacts, Condition, FileFacts, ManifestFacts, Statement, Step,
+    WrittenMembers,
+};
+pub use self::group_names::GroupUseKind;
+pub(crate) use self::group_names::{
+    GroupName, ViewPart, parse_questions, parse_script, parse_views,
 };
 pub(crate) use self::manifest::{parse_manifest, parse_series};
 use self::name_changes::NameChanges;

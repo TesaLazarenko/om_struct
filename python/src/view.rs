@@ -8,9 +8,12 @@ use pyo3::IntoPyObjectExt;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
+use crate::access::{AccessRecord, Visibility, access_records};
+use crate::decision::Decision;
 use crate::definition::{Definition, MemberDefinition, Module};
-use crate::errors::lost;
+use crate::errors::{lost, to_exception};
 use crate::gap::{Gap, gaps};
+use crate::group::{Group, GroupUse};
 use crate::kinds::EnumMember;
 use crate::lookup::Lookup;
 use crate::project::Snapshot;
@@ -132,6 +135,41 @@ impl View {
         python.detach(|| self.0.fingerprint())
     }
 
+    /// The group, or `None` when it is not found.
+    fn group(&self, python: Python<'_>, xmlid: &str) -> Option<Group> {
+        python.detach(|| Some(Group::new(&self.0, self.0.group(xmlid).found()?)))
+    }
+
+    /// Whether the group exists.
+    fn lookup_group(&self, python: Python<'_>, xmlid: &str) -> PyResult<Lookup> {
+        let found = python.detach(|| self.0.group(xmlid));
+        Lookup::new(python, found)
+    }
+
+    /// All groups by external id.
+    #[getter]
+    fn groups(&self, python: Python<'_>) -> Vec<Group> {
+        let new = |group| Group::new(&self.0, group);
+        python.detach(|| self.0.groups().into_iter().map(new).collect())
+    }
+
+    /// All access records in the order of creation.
+    #[getter]
+    fn access_records(&self, python: Python<'_>) -> Vec<AccessRecord> {
+        python.detach(|| access_records(&self.0, self.0.access_records()))
+    }
+
+    /// Everything that may make groups and access differ from the files.
+    #[getter]
+    fn access_gaps(&self, python: Python<'_>) -> Vec<Gap> {
+        gaps(python.detach(|| self.0.access_gaps()))
+    }
+
+    /// Changes only when groups and access do.
+    fn access_fingerprint(&self, python: Python<'_>) -> u64 {
+        python.detach(|| self.0.access_fingerprint())
+    }
+
     fn __repr__(&self) -> String {
         format!("<View of {} modules>", self.0.modules().count())
     }
@@ -141,19 +179,19 @@ impl View {
 #[pyclass(frozen, eq, hash, module = "om_struct")]
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Model {
-    view: om_struct::View,
+    pub(crate) view: om_struct::View,
     name: Name,
 }
 
 impl Model {
-    fn new(view: &om_struct::View, model: ModelRef<'_>) -> Self {
+    pub(crate) fn new(view: &om_struct::View, model: ModelRef<'_>) -> Self {
         Self {
             view: view.clone(),
             name: model.name().into(),
         }
     }
 
-    fn get(&self) -> PyResult<ModelRef<'_>> {
+    pub(crate) fn get(&self) -> PyResult<ModelRef<'_>> {
         let model = self.view.model(&self.name).found();
         model.ok_or_else(|| lost(&self.name))
     }
@@ -265,6 +303,47 @@ impl Model {
         Ok(gaps(self.get()?.gaps()))
     }
 
+    /// The access records of the model in the order of creation.
+    #[getter]
+    fn access(&self, python: Python<'_>) -> PyResult<Vec<AccessRecord>> {
+        python.detach(|| Ok(access_records(&self.view, self.get()?.access())))
+    }
+
+    /// What users with these groups may do.
+    fn decision(
+        &self,
+        python: Python<'_>,
+        operation: &str,
+        groups: Vec<String>,
+    ) -> PyResult<Decision> {
+        python.detach(|| Decision::new(self, operation, groups))
+    }
+
+    /// External ids of the model.
+    #[getter]
+    fn external_ids(&self) -> PyResult<Vec<String>> {
+        let ids = self.get()?.external_ids();
+        Ok(ids.iter().map(ToString::to_string).collect())
+    }
+
+    /// Whether an operation needs to be allowed on the parents of `_inherits` too.
+    #[getter]
+    fn checks_inherits_access(&self) -> PyResult<bool> {
+        Ok(self.get()?.checks_inherits_access())
+    }
+
+    /// Whether access to the parent to which this field of `_inherits` leads takes part in access
+    /// to the model.
+    fn checks_parent(&self, python: Python<'_>, field: &str) -> PyResult<bool> {
+        python.detach(|| Ok(self.get()?.checks_parent(field)))
+    }
+
+    /// Why access to the model may differ from the files.
+    #[getter]
+    fn access_gaps(&self, python: Python<'_>) -> PyResult<Vec<Gap>> {
+        python.detach(|| Ok(gaps(self.get()?.access_gaps())))
+    }
+
     fn __repr__(&self) -> String {
         format!("<Model {}>", self.name)
     }
@@ -272,18 +351,23 @@ impl Model {
 
 /// A field of a model.
 #[pyclass(frozen, eq, hash, module = "om_struct")]
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Field {
     model: Model,
     name: Name,
 }
 
 impl Field {
-    fn new(view: &om_struct::View, field: FieldRef<'_>) -> Self {
+    pub(crate) fn new(view: &om_struct::View, field: FieldRef<'_>) -> Self {
         Self {
             model: Model::new(view, field.model()),
             name: field.name().into(),
         }
+    }
+
+    /// `sale.order.partner_id`.
+    pub(crate) fn full_name(&self) -> String {
+        format!("{}.{}", self.model.name, self.name)
     }
 
     fn get(&self) -> PyResult<FieldRef<'_>> {
@@ -367,8 +451,46 @@ impl Field {
         Ok(self.get()?.has_unpack())
     }
 
+    /// Which groups of users the field is for.
+    #[getter]
+    fn visibility(&self, python: Python<'_>) -> PyResult<Visibility> {
+        python.detach(|| Ok(Visibility(self.get()?.visibility())))
+    }
+
+    /// Whether users with these groups see the field; `None` when code decides that.
+    fn is_visible_to(&self, python: Python<'_>, groups: Vec<String>) -> PyResult<Option<bool>> {
+        python.detach(move || {
+            let groups: Vec<_> = groups.iter().map(String::as_str).collect();
+            let answer = self.get()?.is_visible_to(&groups);
+            answer.map_err(|error| to_exception(&error))
+        })
+    }
+
+    /// The attributes `groups` in views that show or hide the field there.
+    fn groups_in_views(&self, python: Python<'_>) -> PyResult<Vec<GroupUse>> {
+        python.detach(|| {
+            let uses = self.get()?.groups_in_views();
+            Ok(uses.into_iter().map(GroupUse).collect())
+        })
+    }
+
+    /// Why other users may see the field than `visibility` tells.
+    #[getter]
+    fn visibility_gaps(&self, python: Python<'_>) -> PyResult<Vec<Gap>> {
+        python.detach(|| Ok(gaps(self.get()?.visibility_gaps())))
+    }
+
+    /// Why the answer of `is_visible_to` for these groups may be another one.
+    fn visibility_gaps_for(&self, python: Python<'_>, groups: Vec<String>) -> PyResult<Vec<Gap>> {
+        python.detach(move || {
+            let groups: Vec<_> = groups.iter().map(String::as_str).collect();
+            let found = self.get()?.visibility_gaps_for(&groups);
+            found.map(gaps).map_err(|error| to_exception(&error))
+        })
+    }
+
     fn __repr__(&self) -> String {
-        format!("<Field {}.{}>", self.model.name, self.name)
+        format!("<Field {}>", self.full_name())
     }
 }
 

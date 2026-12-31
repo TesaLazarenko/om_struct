@@ -1,0 +1,23 @@
+<!-- Copyright 2026 Taras Shabaranskyi
+     SPDX-License-Identifier: Apache-2.0 -->
+<odoo>
+    <menuitem id="menu_stock" name="Stock" groups="group_stock"/>
+    <record id="action_count" model="ir.actions.server">
+        <field name="group_ids" eval="[Command.link(ref('group_stock'))]"/>
+    </record>
+    <record id="view_order" model="ir.ui.view">
+        <field name="model">sale.order</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="name" groups="stock.group_stock"/>
+                <field name="note" groups="!stock.group_stock"/>
+            </form>
+        </field>
+    </record>
+    <record id="report_count" model="ir.actions.report">
+        <field name="group_ids" eval="[Command.link(ref('group_stock'))]"/>
+    </record>
+    <record id="user_keeper" model="res.users">
+        <field name="group_ids" eval="[Command.link(ref('group_stock'))]"/>
+    </record>
+</odoo>

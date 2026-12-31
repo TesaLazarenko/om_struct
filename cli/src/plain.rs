@@ -3,14 +3,54 @@
 
 //! Names that ordinary Python classes define: helpers of modules and the insides of Odoo.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use om_struct::Snapshot;
+
 use crate::files::python_files;
 
+/// Names of the functions in the modules that were read so far.
+#[derive(Default)]
+pub(crate) struct PlainNames {
+    read: BTreeSet<String>,
+    /// The modules that define each name.
+    definers: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl PlainNames {
+    /// Whether one of the modules defines the name. It reads no more modules than it needs.
+    pub(crate) fn are_in(
+        &mut self,
+        snapshot: &Snapshot,
+        modules: &BTreeSet<String>,
+        name: &str,
+    ) -> bool {
+        let definers = self.definers.get(name);
+        if definers.is_some_and(|definers| !definers.is_disjoint(modules)) {
+            return true;
+        }
+        let unread: Vec<_> = modules.difference(&self.read).cloned().collect();
+        unread.into_iter().any(|module| {
+            self.read(snapshot, &module);
+            let definers = self.definers.get(name);
+            definers.is_some_and(|definers| definers.contains(&module))
+        })
+    }
+
+    fn read(&mut self, snapshot: &Snapshot, module: &str) {
+        let folder = snapshot.module(module).map(|module| module.path());
+        for name in folder.map_or_default(of_module) {
+            let definers = self.definers.entry(name).or_default();
+            definers.insert(module.to_owned());
+        }
+        self.read.insert(module.to_owned());
+    }
+}
+
 /// Names of the functions in the Python files of a module.
-pub(crate) fn of_module(folder: &Path) -> BTreeSet<String> {
+fn of_module(folder: &Path) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     each_line(folder, &mut |line| {
         found.extend(function(line).map(str::to_owned));

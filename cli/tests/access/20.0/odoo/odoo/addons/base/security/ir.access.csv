@@ -1,0 +1,3 @@
+id,name,model_id,group_id/id,operation,domain
+access_partner,partner,res.partner,group_user,cru,
+access_partner_portal,partner portal,res.partner,group_portal,r,

@@ -1,0 +1,7 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_shelf_salesman,shelf salesman,model_shop_shelf,sale.group_salesmen,1,0,0,0
+access_shelf_stock,shelf stock,model_shop_shelf,stock.group_stock,1,0,0,0
+access_shlf_manager,shelf manager,model_shop_shlf,sale.group_manager,1,1,1,1
+access_log_shop,log shop,model_sale_log,sale.group_manager,1,0,0,0
+access_shelf_all,shelf all,model_shop_shelf,,1,1,0,0
+access_shelf_shop,shelf shop,model_shop_shelf,group_shop,1,1,1,1

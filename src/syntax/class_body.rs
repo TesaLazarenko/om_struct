@@ -22,8 +22,11 @@ use crate::signature::{Parameter, ParameterKind, Signature};
 use crate::text::{Name, Place};
 use crate::value::Value;
 
+/// The method of `res.groups` with the ids of groups that do not give `base.group_user_regular`.
+const LIGHT_GROUPS: &str = "_get_light_group_xmlids";
+
 /// Attributes that decide which model a class builds, and defaults of field classes.
-const KEPT_ATTRIBUTES: [&str; 9] = [
+const KEPT_ATTRIBUTES: [&str; 11] = [
     "_name",
     "_inherit",
     "_inherits",
@@ -33,6 +36,8 @@ const KEPT_ATTRIBUTES: [&str; 9] = [
     "_log_access",
     "_register",
     "type",
+    "_check_inherits_access",
+    LIGHT_GROUPS,
 ];
 
 pub(super) fn class_facts(
@@ -208,6 +213,11 @@ impl ClassBody<'_, '_> {
     fn method(&mut self, function: &StmtFunctionDef) {
         let name = function.name.as_str();
         self.known.forget(name);
+        if name == LIGHT_GROUPS
+            && let Some(names) = returned_names(self.source, function)
+        {
+            self.known.set(name, names, self.is_certain);
+        }
         if !is_property_accessor(function) {
             let facts = method_facts(self.source, function);
             let place = self.source.place(function.name.range(), function.range());
@@ -237,6 +247,22 @@ impl ClassBody<'_, '_> {
             }
         }
     }
+}
+
+/// The list that a function returns when it does nothing else. `*super()…()` stays in it as a
+/// computed item.
+fn returned_names(source: &SourceText<'_>, function: &StmtFunctionDef) -> Option<Value> {
+    let is_text = |statement: &&Stmt| {
+        let expression = statement.as_expr_stmt();
+        expression.is_some_and(|statement| statement.value.is_string_literal_expr())
+    };
+    let mut body = function.body.iter().skip_while(is_text);
+    let (Some(Stmt::Return(statement)), None) = (body.next(), body.next()) else {
+        return None;
+    };
+    let names = items(statement.value.as_ref()?)?.iter();
+    let names = names.map(|item| evaluate(source, item, Scope::default()));
+    Some(Value::List(names.collect()))
 }
 
 /// What an assigned expression makes of a member; `known` is its value.

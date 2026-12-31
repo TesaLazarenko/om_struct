@@ -6,7 +6,7 @@
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 use std::time::SystemTime;
 
 use rustc_hash::FxHashMap;
@@ -15,7 +15,7 @@ use rustc_hash::FxHashMap;
 /// differs.
 #[derive(Debug)]
 pub(crate) struct FileCache<T> {
-    files: Mutex<Files<T>>,
+    files: RwLock<Files<T>>,
 }
 
 type Files<T> = FxHashMap<Arc<Path>, (Stamp, Arc<T>)>;
@@ -30,7 +30,7 @@ pub(crate) struct Stamp {
 impl<T> Default for FileCache<T> {
     fn default() -> Self {
         Self {
-            files: Mutex::default(),
+            files: RwLock::default(),
         }
     }
 }
@@ -48,22 +48,23 @@ impl<T> FileCache<T> {
         }
         let parsed = Arc::new(parse(fs::read(path)?));
         let entry = (stamp, Arc::clone(&parsed));
-        self.lock().insert(Arc::clone(path), entry);
+        let mut files = self.files.write().unwrap_or_else(PoisonError::into_inner);
+        files.insert(Arc::clone(path), entry);
         Ok(parsed)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.lock().is_empty()
+        self.files().is_empty()
     }
 
     fn known(&self, path: &Path, stamp: Stamp) -> Option<Arc<T>> {
-        let files = self.lock();
+        let files = self.files();
         let (known, parsed) = files.get(path)?;
         (*known == stamp).then(|| Arc::clone(parsed))
     }
 
-    fn lock(&self) -> MutexGuard<'_, Files<T>> {
-        self.files.lock().unwrap_or_else(PoisonError::into_inner)
+    fn files(&self) -> RwLockReadGuard<'_, Files<T>> {
+        self.files.read().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

@@ -6,22 +6,32 @@ from collections.abc import Sequence
 from os import PathLike
 from typing import ClassVar, NoReturn, TypeAlias, TypeVar, final
 
-from ._kinds import Binding, ModelKind, ParameterKind, Status
+from ._kinds import AccessRole, Binding, ModelKind, Operation, ParameterKind, Status
 from ._value import Value
 
 __all__ = [
+    "AccessCondition",
+    "AccessRecord",
     "Argument",
     "Attribute",
     "ChangedFileError",
     "Computed",
+    "Decision",
     "Decorator",
     "Definition",
     "Delegation",
+    "ExclusiveGroupsError",
     "Extent",
     "Field",
     "FieldFacts",
     "Gap",
+    "Group",
+    "GroupField",
+    "GroupLink",
+    "GroupSwitch",
+    "GroupUse",
     "Linearization",
+    "LinkCommand",
     "Location",
     "Lookup",
     "MemberDefinition",
@@ -32,16 +42,24 @@ __all__ = [
     "NotOdooError",
     "OmStructError",
     "Parameter",
+    "ParentDecision",
     "Problem",
     "Project",
+    "RecordDefinition",
+    "RecordField",
+    "RecordFilter",
+    "RecordName",
+    "RecordValue",
     "Signature",
     "Snapshot",
+    "UnknownGroupError",
     "UnknownModuleError",
     "UnreadableDirectoryError",
     "UnreadableFileError",
     "UnreadableManifestError",
     "UnsupportedVersionError",
     "View",
+    "Visibility",
     "__version__",
 ]
 
@@ -73,6 +91,12 @@ class UnreadableManifestError(OmStructError):
 
 class ChangedFileError(OmStructError):
     """The file was changed or removed after the snapshot read it. Take a new snapshot."""
+
+class UnknownGroupError(OmStructError):
+    """No module of the view has this group."""
+
+class ExclusiveGroupsError(OmStructError):
+    """No user has these groups together, such as `base.group_user` and `base.group_portal`."""
 
 @final
 class Project:
@@ -110,6 +134,10 @@ class Project:
         value. Every call lists the files of all dependencies again.
         """
 
+    def data_fingerprint(self, module: str) -> int:
+        """Changes when a file that the manifest of the module or of its dependencies names in
+        `data` does. Only names, sizes and times are looked at."""
+
 @final
 class Snapshot:
     """The definitions of all modules at one moment.
@@ -132,7 +160,7 @@ class Snapshot:
         """The models with every module that Odoo can load."""
 
     def has_changed_files(self) -> bool:
-        """Whether a Python file that the snapshot read, or looked for in vain, is another one now.
+        """Whether a file that the snapshot read, or looked for in vain, is another one now.
 
         Its size or time of change differs, it appeared or disappeared. Much cheaper than a new
         snapshot. New and changed manifests do not count.
@@ -154,6 +182,10 @@ class Snapshot:
     @property
     def problems(self) -> list[Problem]:
         """What is wrong with the modules and the files."""
+
+    def data_problems(self) -> list[Problem]:
+        """What is wrong with the files of data that manifests name: `UnreadableFile` and
+        `MissingDataFile`. The first call for groups or access reads these files."""
 
 @final
 class View:
@@ -193,6 +225,29 @@ class View:
     def fingerprint(self) -> int:
         """Changes only when the structure does, not with comments, lines or bodies of methods.
         The value has 64 bits without a sign."""
+
+    def group(self, xmlid: str) -> Group | None:
+        """The group by its external id, such as `base.group_user`; `None` when it is not found.
+        Whether to trust that, `lookup_group` tells."""
+
+    def lookup_group(self, xmlid: str) -> Lookup:
+        """Whether the group exists."""
+
+    @property
+    def groups(self) -> list[Group]:
+        """All groups by external id."""
+
+    @property
+    def access_records(self) -> list[AccessRecord]:
+        """All access records in the order of creation."""
+
+    @property
+    def access_gaps(self) -> list[Gap]:
+        """Everything that may make groups and access differ from the files."""
+
+    def access_fingerprint(self) -> int:
+        """Changes only when groups, access records, groups of fields or the code that decides about
+        them do. Fields and methods come from Python files, so keep `fingerprint` next to it."""
 
 @final
 class Lookup:
@@ -238,6 +293,18 @@ class Module:
     @property
     def definitions(self) -> list[Definition]:
         """The classes that build or extend models, in the order of registration."""
+
+    @property
+    def data(self) -> list[str]:
+        """The files that the manifest names in `data`, in the order of loading."""
+
+    @property
+    def records(self) -> list[RecordDefinition]:
+        """The groups and access rights that files of the module create or change, in the order of
+        loading."""
+
+    def group_uses(self) -> list[GroupUse]:
+        """Where the module names groups outside of access records and fields."""
 
 @final
 class Definition:
@@ -412,6 +479,38 @@ class Model:
     def gaps(self) -> list[Gap]:
         """Why the model may have more members than the view shows."""
 
+    @property
+    def access(self) -> list[AccessRecord]:
+        """The access records of the model in the order of creation."""
+
+    def decision(self, operation: str, groups: Sequence[str]) -> Decision:
+        """What users with these groups, and with what those imply, may do. `operation` is `read`,
+        `write`, `create` or `unlink`, another word is a `ValueError`.
+
+        Nothing is added to the groups: a real user also has one of `base.group_user`,
+        `base.group_portal` and `base.group_public`. Raises `UnknownGroupError` and
+        `ExclusiveGroupsError`.
+        """
+
+    @property
+    def external_ids(self) -> list[str]:
+        """External ids of the model, such as `sale.model_sale_order`, the module that declared it
+        first."""
+
+    @property
+    def checks_inherits_access(self) -> bool:
+        """Whether an operation needs to be allowed on the parents of `_inherits` too. Before Odoo
+        20 only their rules apply."""
+
+    def checks_parent(self, field: str) -> bool:
+        """Whether access to the parent to which this field of `_inherits` leads takes part in
+        access to the model. Before Odoo 20 only the rules of the parent do, in Odoo 19 when the
+        field is stored."""
+
+    @property
+    def access_gaps(self) -> list[Gap]:
+        """Why access to the model may differ from what the files say."""
+
 @final
 class Field:
     """A field of a model."""
@@ -461,6 +560,28 @@ class Field:
     def has_unpack(self) -> bool:
         """Whether some definition passes `*args` or `**kwargs` or uses a class of fields with its
         own `__init__`, so a parameter that nobody passes by name may still be set."""
+
+    @property
+    def visibility(self) -> Visibility:
+        """Which groups of users the field is for. Whether they may read the model at all,
+        `Model.decision` tells."""
+
+    def is_visible_to(self, groups: Sequence[str]) -> bool | None:
+        """Whether users with these groups, and with what those imply, see the field outside
+        developer mode; `None` when code decides that. Raises `UnknownGroupError` and
+        `ExclusiveGroupsError`."""
+
+    def groups_in_views(self) -> list[GroupUse]:
+        """The attributes `groups` in views of the model that show or hide the field there."""
+
+    @property
+    def visibility_gaps(self) -> list[Gap]:
+        """Why other users may see the field than `visibility` tells."""
+
+    def visibility_gaps_for(self, groups: Sequence[str]) -> list[Gap]:
+        """Why the answer of `is_visible_to` for these groups may be another one: `visibility_gaps`
+        and the places where code may give these users a group that changes it. Raises the same
+        errors."""
 
 @final
 class Method:
@@ -664,19 +785,42 @@ class Gap:
     def kind(self) -> str:
         """`UnavailableModule`, `UnreadableFile`, `DynamicModel`, `UnresolvedBase`,
         `RuntimeMembers`, `PatchedRegistry`, `ComputedMember`, `MissingParent`,
-        `InheritanceConflict`, `AbstractModelField` or `DatabaseName`."""
+        `InheritanceConflict`, `AbstractModelField` or `DatabaseName`; for groups and access also
+        `ComputedRecord`, `AccessInCode`, `RecordsChangedByCode`, `MissingRecord` or
+        `ChangeOfMissingRecord`."""
 
     @property
     def module(self) -> str | None:
-        """The module of `UnavailableModule` and `PatchedRegistry`."""
+        """The module of `UnavailableModule`, `PatchedRegistry` and `ChangeOfMissingRecord`."""
 
     @property
     def path(self) -> str | None:
-        """The file of `UnreadableFile` and `PatchedRegistry`."""
+        """The file of `UnreadableFile`, `PatchedRegistry`, `ComputedRecord`, `RecordsChangedByCode`,
+        `MissingRecord` and `ChangeOfMissingRecord`."""
 
     @property
     def line(self) -> int | None:
-        """The line of `UnreadableFile`, counted from 1."""
+        """The line in `path`, counted from 1."""
+
+    @property
+    def record(self) -> str | None:
+        """The record of `ComputedRecord` and `MissingRecord`."""
+
+    @property
+    def field(self) -> str | None:
+        """The field that code computes in `ComputedRecord`."""
+
+    @property
+    def missing(self) -> str | None:
+        """The external id that is not found in `MissingRecord` and `ChangeOfMissingRecord`."""
+
+    @property
+    def class_name(self) -> str | None:
+        """The dotted name of the class of `AccessInCode`."""
+
+    @property
+    def method(self) -> str | None:
+        """The method of `AccessInCode`."""
 
 @final
 class Problem:
@@ -686,8 +830,8 @@ class Problem:
     __hash__: ClassVar[None]  # type: ignore[assignment]
     @property
     def kind(self) -> str:
-        """`DuplicateModule`, `NoModules`, `UnreadableManifest`, `UnavailableModule` or
-        `UnreadableFile`."""
+        """`DuplicateModule`, `NoModules`, `UnreadableManifest`, `UnavailableModule`,
+        `UnreadableFile` or `MissingDataFile`."""
 
     @property
     def module(self) -> str | None:
@@ -700,3 +844,495 @@ class Problem:
     @property
     def line(self) -> int | None:
         """Counted from 1."""
+
+@final
+class Group:
+    """A group as a view sees it: other modules may add implied groups to it."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    @property
+    def xmlid(self) -> str: ...
+    @property
+    def name(self) -> str:
+        """The name that users see."""
+
+    @property
+    def full_name(self) -> str:
+        """The name with the one of its privilege, or of its category before Odoo 19:
+        `Sales / Administrator`."""
+
+    @property
+    def privilege(self) -> RecordName | None:
+        """The privilege, since Odoo 19."""
+
+    @property
+    def category(self) -> RecordName | None:
+        """The category, before Odoo 19."""
+
+    @property
+    def implied(self) -> list[GroupLink]:
+        """The groups that it gives directly, by external id."""
+
+    @property
+    def implied_by(self) -> list[GroupLink]:
+        """The groups that give it directly, by external id."""
+
+    @property
+    def all_implied(self) -> list[Group]:
+        """Everything that it gives, directly or not, by external id."""
+
+    @property
+    def all_implied_by(self) -> list[Group]:
+        """Everything that gives it, directly or not, by external id."""
+
+    @property
+    def disjoint(self) -> list[Group]:
+        """`disjoint_ids` of Odoo: for `base.group_user`, `base.group_portal` and `base.group_public` the
+        other two, because a user has exactly one of them."""
+
+    def switches(self) -> list[GroupSwitch]:
+        """The settings and the functions that give the group to users or take it away."""
+
+    @property
+    def access(self) -> list[AccessRecord]:
+        """The access records that name the group, in the order of creation."""
+
+    @property
+    def fields(self) -> list[GroupField]:
+        """The fields that name the group in `groups`, by model and name."""
+
+    def uses(self) -> list[GroupUse]:
+        """The places outside of access records and fields that name the group: menus, actions,
+        views, users in files of data, Python and scripts."""
+
+    @property
+    def definitions(self) -> list[RecordDefinition]:
+        """The places in files of data, the last change first. The last one creates the group."""
+
+    @property
+    def gaps(self) -> list[Gap]:
+        """Why the group or its access records may be others than the files say."""
+
+@final
+class GroupLink:
+    """A direct link between two groups."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
+    @property
+    def group(self) -> Group:
+        """The other group."""
+
+    @property
+    def definition(self) -> RecordDefinition | None:
+        """The record that adds the link; `None` when Odoo adds it itself, which depends on all
+        installed modules."""
+
+@final
+class GroupSwitch:
+    """What gives a group to users while Odoo runs."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
+    @property
+    def kind(self) -> str:
+        """`setting` or `code`."""
+
+    @property
+    def field(self) -> Field | None:
+        """The field of `res.config.settings` with `implied_group`."""
+
+    @property
+    def groups(self) -> list[str]:
+        """The groups that get the group from the setting, or the others that the function names."""
+
+    @property
+    def function(self) -> str | None:
+        """The name of the function that writes links between groups and names the group, itself or
+        in a call."""
+
+    @property
+    def extent(self) -> Extent | None:
+        """Where the function is."""
+
+@final
+class GroupUse:
+    """A place that names a group outside of access records and `groups` of fields."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
+    @property
+    def group(self) -> str:
+        """The external id of the group, as the file gives it."""
+
+    @property
+    def kind(self) -> str:
+        """`record`, `view_part`, `code` or `script`."""
+
+    @property
+    def module(self) -> str:
+        """The module of the file."""
+
+    @property
+    def model(self) -> str | None:
+        """The model of the record: `ir.ui.menu`, `ir.actions.server`; `None` in code."""
+
+    @property
+    def owner(self) -> str | None:
+        """The external id of the record or the name of the function."""
+
+    @property
+    def used_by(self) -> str:
+        """The field, the attribute or the method that takes the name."""
+
+    @property
+    def is_excluded(self) -> bool:
+        """Whether the name follows `!`, so the users of the group are left out."""
+
+    @property
+    def is_removed(self) -> bool:
+        """Whether the record or the view takes the group away: `(3, ref('…'))`, `-` before the name in a menu
+        or `remove` of an attribute in an heir of a view."""
+
+    @property
+    def element(self) -> str | None:
+        """The element of a view with `groups` and its name: `field partner_id`, `page`."""
+
+    @property
+    def extent(self) -> Extent:
+        """The lines of the element or of the call."""
+
+@final
+class GroupField:
+    """A field that names a group in `groups`."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
+    @property
+    def field(self) -> Field:
+        """The field in the model that declares it."""
+
+    @property
+    def is_excluded(self) -> bool:
+        """Whether the group is named with `!`, so it does not see the field."""
+
+@final
+class RecordName:
+    """A privilege or a category of a group."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    @property
+    def xmlid(self) -> str: ...
+    @property
+    def name(self) -> str:
+        """The name that users see."""
+
+@final
+class AccessRecord:
+    """A record of `ir.model.access`, `ir.rule` or `ir.access` after all its changes."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    @property
+    def xmlid(self) -> str | None:
+        """The external id; `None` when the file gives none."""
+
+    @property
+    def name(self) -> str:
+        """The name that describes the record."""
+
+    @property
+    def role(self) -> AccessRole:
+        """Whether it allows or narrows."""
+
+    @property
+    def model(self) -> str | None:
+        """The model; `None` when it is computed or no visible module has it, see `gaps`."""
+
+    @property
+    def groups(self) -> list[str]:
+        """External ids of its groups, also of those that no visible module has."""
+
+    @property
+    def operations(self) -> list[Operation]:
+        """The operations that it is about."""
+
+    @property
+    def computed_operations(self) -> list[Operation]:
+        """The operations whose flags code computes."""
+
+    @property
+    def domain(self) -> str | None:
+        """The domain as it is written, without spaces around it; `None` when there is none."""
+
+    @property
+    def conditions(self) -> Value:
+        """The parsed domain. What depends on the user is `Computed` in it."""
+
+    @property
+    def filter(self) -> RecordFilter:
+        """Which records the domain lets through: `all`, `nothing` or `domain`."""
+
+    @property
+    def asks(self) -> list[AccessCondition]:
+        """The conditions on access to other records, since Odoo 20."""
+
+    @property
+    def is_active(self) -> bool | None:
+        """Whether it is switched on; `None` when code decides that."""
+
+    def switches(self) -> list[Extent]:
+        """The functions that name the record and write `active`."""
+
+    @property
+    def definitions(self) -> list[RecordDefinition]:
+        """The places in files of data, the last change first. The last one creates the record."""
+
+    @property
+    def gaps(self) -> list[Gap]:
+        """Why the record may be another one than the files say."""
+
+@final
+class AccessCondition:
+    """`('order_id', 'access', 'read')`: the record is allowed when its other record is."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    @property
+    def field(self) -> str:
+        """The field that leads to the other record."""
+
+    @property
+    def model(self) -> str | None:
+        """The model of the other record; `None` when it is not found."""
+
+    @property
+    def operation(self) -> Operation:
+        """The operation that must be allowed on it."""
+
+@final
+class Decision:
+    """The answer about one operation with everything that it is made of."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
+    @property
+    def allowed(self) -> bool | None:
+        """Whether the operation is allowed for the records of `filter`; `None` when no known
+        record allows it, but one that code computes might."""
+
+    @property
+    def filter(self) -> RecordFilter | None:
+        """Which records pass; `None` when `allowed` is not `True`."""
+
+    @property
+    def denial(self) -> str | None:
+        """What is missing: `no_grant`, `parent` when the parent model of `_inherits` is closed or
+        `creation` when a new record needs a new parent that these users cannot create."""
+
+    @property
+    def denied_by(self) -> str | None:
+        """The parent model of `parent` and `creation`."""
+
+    @property
+    def operation(self) -> Operation: ...
+    @property
+    def grants(self) -> list[AccessRecord]:
+        """The access records that allow the operation to these groups."""
+
+    @property
+    def group_rules(self) -> list[AccessRecord]:
+        """The rules of these groups; a record needs one of them."""
+
+    @property
+    def restrictions(self) -> list[AccessRecord]:
+        """The rules without a group; a record needs all of them."""
+
+    @property
+    def parents(self) -> list[ParentDecision]:
+        """The parents of `_inherits` whose access or rules take part."""
+
+    @property
+    def creates_parents(self) -> list[str]:
+        """For `create`: the parents that are created together with the record as the same user."""
+
+    def granted_to(self) -> list[Group]:
+        """The groups that open the operation, alone or together with the groups that were asked
+        about. When a parent is closed or cannot be created, these are the groups that open it."""
+
+    def needs(self) -> list[tuple[str, list[Group]]]:
+        """What a refused operation needs when no single group opens it: models with the groups
+        that open each of them. A user needs one group for every model."""
+
+    def possibly_granted_to(self) -> list[Group]:
+        """The groups of access records whose flag for the operation or `active` code computes."""
+
+    def switched(self) -> list[AccessRecord]:
+        """The access records of these groups that are not active in the files but that some
+        function switches."""
+
+    @property
+    def gaps(self) -> list[Gap]:
+        """Why the answer may be another one."""
+
+@final
+class ParentDecision:
+    """The answer about a parent model of `_inherits`."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
+    @property
+    def field(self) -> str:
+        """The field that leads to the parent."""
+
+    @property
+    def model(self) -> str:
+        """The parent model."""
+
+    @property
+    def decision(self) -> Decision:
+        """The answer about the parent. Before Odoo 20 it has only rules."""
+
+@final
+class RecordFilter:
+    """Which records pass."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
+    @property
+    def kind(self) -> str:
+        """`all`, `nothing`, `domain`, `and`, `or` or `parent`."""
+
+    @property
+    def record(self) -> AccessRecord | None:
+        """The access record of `domain`: the records in its domain pass."""
+
+    @property
+    def parts(self) -> list[RecordFilter]:
+        """The filters that `and` and `or` join."""
+
+    @property
+    def field(self) -> str | None:
+        """The field of `parent` that leads to the parent of `_inherits`."""
+
+    @property
+    def model(self) -> str | None:
+        """The parent model of `parent`."""
+
+    @property
+    def filter(self) -> RecordFilter | None:
+        """The filter of the parent: a record passes when its parent does."""
+
+@final
+class Visibility:
+    """Which users see a field and may write it. Until Odoo 18 `create` does not ask about groups
+    of fields."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
+    @property
+    def kind(self) -> str:
+        """`everyone`, `nobody` for `groups='.'`, `groups` or `unknown` when code computes them."""
+
+    @property
+    def any_of(self) -> list[str]:
+        """The user needs one of these; when there is none, everyone is let in."""
+
+    @property
+    def none_of(self) -> list[str]:
+        """A user with one of these does not see the field, whatever else they have."""
+
+@final
+class RecordDefinition:
+    """One place in a file of data that creates or changes a group or an access right."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
+    @property
+    def model(self) -> str:
+        """The model of the record: `res.groups`."""
+
+    @property
+    def xmlid(self) -> str | None:
+        """The external id with its module; `None` when the file gives none."""
+
+    @property
+    def is_write_call(self) -> bool:
+        """Whether the file calls `write` of an existing record with `<function>`."""
+
+    @property
+    def module(self) -> Module:
+        """The module whose file it is."""
+
+    @property
+    def location(self) -> Location:
+        """Where the external id is written; in a CSV file this is the row."""
+
+    @property
+    def extent(self) -> Extent:
+        """The lines of the record."""
+
+    @property
+    def problem(self) -> str | None:
+        """A row of a CSV file with more or fewer cells than its header."""
+
+    @property
+    def fields(self) -> list[RecordField]:
+        """The fields in source order."""
+
+@final
+class RecordField:
+    """A field of a record as it is written."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
+    @property
+    def name(self) -> str: ...
+    @property
+    def value(self) -> RecordValue: ...
+    @property
+    def line(self) -> int:
+        """Counted from 1."""
+
+    @property
+    def problem(self) -> str | None:
+        """A syntax error in the expression or the domain."""
+
+@final
+class RecordValue:
+    """What a file of data gives to a field."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
+    @property
+    def kind(self) -> str:
+        """`text`, `ref`, `value`, `commands`, `model_search` or `computed`."""
+
+    @property
+    def text(self) -> str | None:
+        """The text, the external id of `ref`, the model of `model_search` or the expression of
+        `computed`."""
+
+    @property
+    def value(self) -> Value:
+        """The literal of `value`."""
+
+    @property
+    def commands(self) -> list[LinkCommand]:
+        """The changes of links of `commands`."""
+
+@final
+class LinkCommand:
+    """One change of links with other records."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
+    @property
+    def kind(self) -> str:
+        """`link`, `unlink`, `clear` or `set`."""
+
+    @property
+    def xmlids(self) -> list[str]:
+        """The external ids of the records."""

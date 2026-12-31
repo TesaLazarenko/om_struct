@@ -3,26 +3,36 @@
 
 //! The nearest existing names to a mistaken one.
 
-const MOST: usize = 5;
+pub(crate) const MOST: usize = 5;
 
 /// ` similar: ...` names, the nearest first; nothing when no name is near.
 pub(crate) fn similar<'n>(wrong: &str, names: impl Iterator<Item = &'n str>) -> Vec<&'n str> {
-    let limit = wrong.chars().count().div_ceil(3);
-    let mut found: Vec<_> = names
-        .filter(|name| *name != wrong)
-        .filter_map(|name| Some((difference(wrong, name, limit)?, name)))
-        .collect();
+    let mut found: Vec<_> = near(wrong, names).collect();
     found.sort_unstable();
     found.dedup();
     found.truncate(MOST);
     found.into_iter().map(|(_, name)| name).collect()
 }
 
+/// The names that are near, each with its difference.
+pub(crate) fn near<'n>(
+    wrong: &str,
+    names: impl Iterator<Item = &'n str>,
+) -> impl Iterator<Item = (usize, &'n str)> {
+    let limit = wrong.chars().count().div_ceil(3);
+    names
+        .filter(move |name| *name != wrong)
+        .filter_map(move |name| Some((difference(wrong, name, limit)?, name)))
+}
+
 /// Smaller for nearer names; `None` for those that have nothing in common.
 fn difference(wrong: &str, name: &str, limit: usize) -> Option<usize> {
-    let edits = edits(wrong, name);
-    if edits <= limit {
-        return Some(edits);
+    // A change of length takes at least that many edits.
+    if wrong.chars().count().abs_diff(name.chars().count()) <= limit {
+        let edits = edits(wrong, name);
+        if edits <= limit {
+            return Some(edits);
+        }
     }
     let (shorter, longer) = if wrong.len() < name.len() {
         (wrong, name)

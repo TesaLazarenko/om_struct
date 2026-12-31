@@ -12,15 +12,16 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use om_struct::{
-    Binding, FieldRef, Gap, Lookup, MemberContent, ModelKind, ModelName, ModelRef, ModuleRef,
-    ParameterKind, Problem, Project, Signature, Snapshot, Unavailability, Value, View,
+    Binding, FieldRef, Gap, LinkCommand, Lookup, MemberContent, ModelKind, ModelName, ModelRef,
+    ModuleRef, ParameterKind, Problem, Project, RecordAction, RecordDefinitionRef, RecordValue,
+    Signature, Snapshot, Unavailability, Value, View,
 };
 
 const ALL: &str = "*";
 
 /// What every comparison looks at, at least: nine tenths of what it compared when this was written.
 /// So a change of the library that makes it skip a large part cannot pass.
-const AT_LEAST: [(&str, [usize; 5]); 7] = [
+const AT_LEAST: [(&str, [usize; 5]); 8] = [
     //             17.0     18.0     19.0     20.0      OCA
     ("arguments", [260_000, 287_000, 305_000, 332_000, 679_000]),
     ("classes", [12_600, 14_000, 14_500, 15_700, 36_500]),
@@ -29,6 +30,7 @@ const AT_LEAST: [(&str, [usize; 5]); 7] = [
     ("targets", [9_300, 11_600, 12_700, 13_800, 0]),
     ("locations", [42_000, 48_000, 48_000, 53_000, 0]),
     ("extents", [73_000, 83_000, 89_000, 98_000, 190_000]),
+    ("records", [20_700, 22_400, 22_400, 15_900, 48_100]),
 ];
 const DUMPS: [&str; 5] = ["17.0", "18.0", "19.0", "20.0", "oca-19.0"];
 
@@ -724,6 +726,183 @@ fn gaps_are_only_dynamic_names(case: &Case) {
     assert_eq!(problems.collect::<Vec<_>>(), Vec::new());
 }
 
+/// Modules whose hooks change groups or access records in a way that is not followed, found by
+/// reading all hooks.
+const CHANGING_HOOKS: [&[&str]; 5] = [
+    &["hr_recruitment_survey", "l10n_ch", "l10n_hu_edi", "project"],
+    &[
+        "l10n_ch",
+        "l10n_de",
+        "l10n_hu_edi",
+        "l10n_in",
+        "l10n_mx",
+        "project",
+    ],
+    &[
+        "l10n_ch",
+        "l10n_de",
+        "l10n_eg_edi_eta",
+        "l10n_hu_edi",
+        "l10n_in",
+        "l10n_mx",
+        "project",
+    ],
+    &[
+        "l10n_ch",
+        "l10n_de",
+        "l10n_id",
+        "l10n_in",
+        "l10n_mx",
+        "project",
+        "stock",
+        "stock_fleet",
+        "website",
+    ],
+    &[
+        "base_force_record_noupdate",
+        "repair_security",
+        "spec_driven_model",
+        "stock_move_location",
+    ],
+];
+
+/// Modules whose hooks write records with values that are known.
+const FOLLOWED_HOOKS_OF_OCA: [&str; 4] = [
+    "partner_multi_company",
+    "portal_account_personal_data_only",
+    "portal_sale_personal_data_only",
+    "product_usability",
+];
+
+/// Whether an install hook writes the record.
+fn is_from_hook(record: &RecordDefinitionRef<'_>) -> bool {
+    let path = record.location().path();
+    path.extension().is_some_and(|name| name == "py")
+}
+
+fn hooks_match(case: &Case) {
+    let modules = case.snapshot.modules();
+    let followed = modules.filter(|module| module.records().iter().any(is_from_hook));
+    let followed: BTreeSet<_> = followed.map(|module| module.name()).collect();
+    let of_oca = FOLLOWED_HOOKS_OF_OCA.iter().filter(|_| case.is_oca());
+    let expected: BTreeSet<_> = of_oca.copied().chain(["product_expiry"]).collect();
+    assert_eq!(followed, expected);
+    let view = case.snapshot.view_all();
+    let mut found = BTreeSet::new();
+    for gap in view.access_gaps() {
+        let path = gap
+            .path()
+            .filter(|path| path.extension().is_some_and(|name| name == "py"));
+        if let Some(path) = path.filter(|_| gap.kind() == "RecordsChangedByCode") {
+            let module = case.snapshot.module_of(path).unwrap();
+            found.insert(module.name().to_owned());
+        }
+    }
+    let mut expected: BTreeSet<_> = CHANGING_HOOKS[case.column()]
+        .iter()
+        .map(|&name| name.to_owned())
+        .collect();
+    if case.is_oca() {
+        expected.extend(CHANGING_HOOKS[2].iter().map(|&name| name.to_owned()));
+    }
+    assert_eq!(found, expected);
+}
+
+/// What `records.py` writes for a record: its place and then its fields.
+fn record_lines(record: &RecordDefinitionRef<'_>) -> Vec<String> {
+    let module = record.module();
+    let extent = record.extent();
+    let path = extent.path().strip_prefix(module.path()).unwrap();
+    let action = match record.action() {
+        RecordAction::Record => "record",
+        RecordAction::Write => "write",
+    };
+    let first = format!(
+        "record\t{}\t{}\t{}\t{}\t{action}\t{}\t{}",
+        module.name(),
+        path.display(),
+        record.model(),
+        record.xmlid().unwrap(),
+        extent.start_line(),
+        extent.end_line()
+    );
+    let fields = record.fields().into_iter().map(|field| {
+        assert_eq!(field.problem(), None, "{}", record.location());
+        let (kind, value) = record_value(field.value());
+        let value = value
+            .replace('\\', "\\\\")
+            .replace('\n', "\\n")
+            .replace('\t', "\\t")
+            .replace('\r', "\\r");
+        format!("field\t{}\t{kind}\t{value}\t{}", field.name(), field.line())
+    });
+    std::iter::once(first).chain(fields).collect()
+}
+
+fn record_value(value: &RecordValue) -> (&'static str, String) {
+    match value {
+        RecordValue::Text(text) => ("text", text.to_string()),
+        RecordValue::Ref(id) => ("ref", id.to_string()),
+        RecordValue::Value(value) => ("value", value.to_string()),
+        RecordValue::ModelSearch(model) => ("search", model.to_string()),
+        RecordValue::Commands(commands) => {
+            let commands = commands.iter().map(|command| match command {
+                LinkCommand::Link(id) => format!("link {id}"),
+                LinkCommand::Unlink(id) => format!("unlink {id}"),
+                LinkCommand::Clear => "clear".into(),
+                LinkCommand::Set(ids) => format!("set {}", ids.join(",")),
+            });
+            ("commands", commands.collect::<Vec<_>>().join(";"))
+        }
+        RecordValue::Computed(_) => ("computed", String::new()),
+        other => panic!("unknown value {other:?}"),
+    }
+}
+
+/// Records of files of data against the independent reader `records.py`.
+fn records_match(case: &Case) {
+    let mut expected: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut module = String::new();
+    for line in case.lines("records.tsv") {
+        if line[0] != "field" {
+            module.clone_from(&line[1]);
+        }
+        let lines = expected.entry(module.clone()).or_default();
+        lines.push(line.join("\t"));
+    }
+    let mut differences = Differences::default();
+    let missing = case.snapshot.data_problems();
+    for module in case.snapshot.modules() {
+        let expected = expected.remove(module.name()).unwrap_or_default();
+        let (absent, expected): (Vec<_>, Vec<_>) = expected
+            .into_iter()
+            .partition(|line| line.starts_with("missing"));
+        let absent_here = missing
+            .iter()
+            .filter(|problem| problem.module() == Some(module.name()));
+        differences.check(
+            || format!("missing files of {}", module.name()),
+            &absent_here.count(),
+            &absent.len(),
+        );
+        // The reader does not know what install hooks write.
+        let mut records = module.records();
+        records.retain(|record| !is_from_hook(record));
+        let ours: Vec<_> = records.iter().flat_map(record_lines).collect();
+        differences.check(
+            || format!("number of lines of {}", module.name()),
+            &ours.len(),
+            &expected.len(),
+        );
+        for (ours, expected) in ours.iter().zip(&expected) {
+            differences.check(|| module.name().into(), ours, expected);
+        }
+    }
+    let unknown: Vec<_> = expected.keys().collect();
+    assert!(unknown.is_empty(), "modules without records: {unknown:?}");
+    differences.finish_all("records", case);
+}
+
 macro_rules! compare_with_odoo {
     ($($module:ident $version:literal)*) => {$(
         mod $module {
@@ -733,6 +912,18 @@ macro_rules! compare_with_odoo {
             #[ignore = "needs the sources of Odoo"]
             fn modules() {
                 modules_match(&Case::new($version));
+            }
+
+            #[test]
+            #[ignore = "needs the sources of Odoo"]
+            fn hooks() {
+                hooks_match(&Case::new($version));
+            }
+
+            #[test]
+            #[ignore = "needs the sources of Odoo"]
+            fn records() {
+                records_match(&Case::new($version));
             }
 
             #[test]
@@ -882,6 +1073,18 @@ fn oca_extents() {
 
 #[test]
 #[ignore = "needs the sources of Odoo and OCA"]
+fn oca_records() {
+    records_match(&oca());
+}
+
+#[test]
+#[ignore = "needs the sources of Odoo and OCA"]
 fn oca_members() {
     nothing_known_is_absent(&oca());
+}
+
+#[test]
+#[ignore = "needs the sources of Odoo and OCA"]
+fn oca_hooks() {
+    hooks_match(&oca());
 }

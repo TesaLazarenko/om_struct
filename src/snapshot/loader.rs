@@ -60,6 +60,28 @@ pub(crate) struct Loaded {
     pub(super) unclear: FxHashMap<Name, Arc<BTreeSet<Name>>>,
 }
 
+impl Loaded {
+    /// The value of a name in a Python module, also when it is imported there.
+    pub(super) fn constant(&self, py_module: &str, name: &str) -> Option<Arc<Value>> {
+        let (mut py_module, mut name): (Name, Name) = (py_module.into(), name.into());
+        for _ in 0..MAX_REEXPORTS {
+            let unclear = self.unclear.get(&py_module);
+            if unclear.is_some_and(|unclear| unclear.contains(&name)) {
+                return None;
+            }
+            match self.namespaces.get(&py_module)?.get(&name)? {
+                Target::Constant(value) => return Some(Arc::clone(value)),
+                Target::Deferred {
+                    py_module: next,
+                    name: original,
+                } => (py_module, name) = (next.clone(), original.clone()),
+                Target::Module(_) | Target::Class(_) | Target::Other => return None,
+            }
+        }
+        None
+    }
+}
+
 /// The names of a module with what they stand for.
 pub(super) type Names = FxHashMap<Name, Target>;
 
@@ -451,7 +473,9 @@ impl<'l> Loader<'l> {
                 names,
                 line,
             } => {
-                let Some(source) = import_source(file, *level, path.as_deref()) else {
+                let Some(source) =
+                    import_source(&file.dotted, file.is_package, *level, path.as_deref())
+                else {
                     return false;
                 };
                 let are_found = self.import_names(file, &source, names, &step.conditions);
@@ -732,12 +756,17 @@ pub(super) fn is_addon(dotted: &str) -> bool {
 }
 
 /// The module from which `from … import` takes names.
-fn import_source(file: &FileContext, level: u32, path: Option<&str>) -> Option<Name> {
+pub(super) fn import_source(
+    file: &str,
+    is_package: bool,
+    level: u32,
+    path: Option<&str>,
+) -> Option<Name> {
     if level == 0 {
         return path.map(Into::into);
     }
-    let mut package = &*file.dotted;
-    let steps = if file.is_package { level - 1 } else { level };
+    let mut package = file;
+    let steps = if is_package { level - 1 } else { level };
     for _ in 0..steps {
         package = package.rsplit_once('.')?.0;
     }

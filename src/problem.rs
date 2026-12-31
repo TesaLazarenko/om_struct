@@ -57,6 +57,13 @@ pub enum Problem {
         /// What is wrong.
         message: Name,
     },
+    /// A manifest names a file of data that does not exist, so Odoo cannot install the module.
+    MissingDataFile {
+        /// The module.
+        module: Name,
+        /// The file.
+        path: PathBuf,
+    },
 }
 
 impl Problem {
@@ -69,6 +76,7 @@ impl Problem {
             Self::UnreadableManifest { .. } => "UnreadableManifest",
             Self::UnavailableModule { .. } => "UnavailableModule",
             Self::UnreadableFile { .. } => "UnreadableFile",
+            Self::MissingDataFile { .. } => "MissingDataFile",
         }
     }
 
@@ -77,9 +85,9 @@ impl Problem {
     pub fn module(&self) -> Option<&str> {
         match self {
             Self::DuplicateModule { name, .. } => Some(name),
-            Self::UnreadableManifest { module, .. } | Self::UnavailableModule { module, .. } => {
-                Some(module)
-            }
+            Self::UnreadableManifest { module, .. }
+            | Self::UnavailableModule { module, .. }
+            | Self::MissingDataFile { module, .. } => Some(module),
             Self::NoModules { .. } | Self::UnreadableFile { .. } => None,
         }
     }
@@ -92,7 +100,8 @@ impl Problem {
             Self::NoModules { path }
             | Self::UnreadableManifest { path, .. }
             | Self::UnavailableModule { path, .. }
-            | Self::UnreadableFile { path, .. } => path,
+            | Self::UnreadableFile { path, .. }
+            | Self::MissingDataFile { path, .. } => path,
         }
     }
 
@@ -105,7 +114,8 @@ impl Problem {
             }
             Self::DuplicateModule { .. }
             | Self::NoModules { .. }
-            | Self::UnavailableModule { .. } => None,
+            | Self::UnavailableModule { .. }
+            | Self::MissingDataFile { .. } => None,
         }
     }
 }
@@ -141,6 +151,11 @@ impl fmt::Display for Problem {
             } => {
                 write!(formatter, "{}:{line}: {message}", path.display())
             }
+            Self::MissingDataFile { module, path } => write!(
+                formatter,
+                "{}: the manifest of {module} names this file, but it does not exist",
+                path.display()
+            ),
             Self::UnavailableModule {
                 module,
                 path,

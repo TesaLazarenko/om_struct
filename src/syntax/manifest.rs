@@ -66,6 +66,11 @@ fn manifest_facts(items: &[(Value, Value)]) -> Result<ManifestFacts, LineProblem
             other => other.to_string().into(),
         }),
         depends,
+        data: names(find("data")).unwrap_or_default(),
+        pre_init_hook: find("pre_init_hook").and_then(|value| value.as_str().map(Into::into)),
+        post_init_hook: find("post_init_hook").and_then(|value| value.as_str().map(Into::into)),
+        uninstall_hook: find("uninstall_hook").and_then(|value| value.as_str().map(Into::into)),
+        category: find("category").and_then(|value| value.as_str().map(Into::into)),
     })
 }
 

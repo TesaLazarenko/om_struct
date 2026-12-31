@@ -83,6 +83,30 @@ impl Version {
         self >= Self::V19
     }
 
+    /// Whether one model, `ir.access`, holds what `ir.model.access` and `ir.rule` hold before.
+    #[must_use]
+    pub fn has_joint_access_model(self) -> bool {
+        self >= Self::V20
+    }
+
+    /// Whether access to a model needs the same access to the parents of `_inherits`. Where it does
+    /// not, only the rules of the parents apply.
+    #[must_use]
+    pub fn asks_access_to_parents(self) -> bool {
+        self >= Self::V20
+    }
+
+    /// Whether `model_id` in a CSV file is the name of a model and not an external id.
+    #[must_use]
+    pub fn names_models_in_tables(self) -> bool {
+        self >= Self::V20
+    }
+
+    /// Whether groups imply `base.group_user_regular` by themselves.
+    pub(crate) fn has_regular_groups(self) -> bool {
+        self >= Self::V20
+    }
+
     /// Whether an empty `depends` means `['base']`.
     pub(crate) fn empty_depends_means_base(self) -> bool {
         self.has_new_orm()

@@ -185,7 +185,8 @@ class Mine(models.Model):
         let has = found.iter().any(|text| text.contains(&format!("c{name}")));
         assert!(has, "c{name}: {found:?}");
     }
-    assert_eq!(found.len(), 9, "{found:?}");
+    assert!(found[0].starts_with("mine: no grants"), "{found:?}");
+    assert_eq!(found.len(), 10, "{found:?}");
 }
 
 #[test]
@@ -229,7 +230,12 @@ class Doc(models.Model):
 
     locked = fields.Boolean()
 ";
-    assert_eq!(problems(models), [".nowhere: mine.shared has no nowhere"]);
+    let found = problems(models);
+    let found: Vec<_> = found
+        .iter()
+        .filter(|text| !text.contains("no grants"))
+        .collect();
+    assert_eq!(found, [".nowhere: mine.shared has no nowhere"]);
 }
 
 #[test]

@@ -1,0 +1,772 @@
+$ om-struct access sale.order -m sale
+sale.order  access, seen from sale
+model_id:id for a CSV file: model_sale_order
+
+grants, a user needs one of them:
+  read write create  sale.group_salesman  sale.access_order_salesman  addons/sale/security/ir.model.access.csv:2-2
+  read write create unlink  sale.group_manager  sale.access_order_manager  addons/sale/security/ir.model.access.csv:3-3
+  read  base.group_portal  sale.access_order_portal  addons/sale/security/ir.model.access.csv:4-4
+
+rules of groups, a record needs one of those that apply to the user; if none applies, they do not narrow:
+  read write create unlink  sale.group_salesman, base.group_portal  only [('user_id', '=', user.id)]  sale.rule_order_own  addons/sale/security/rules.xml:10-15
+  read write create unlink  sale.group_manager  all records  sale.rule_order_all  addons/sale/security/rules.xml:16-21
+
+restrictions for everyone, a record needs all of them:
+  read write create unlink  only [ ('partner_id', '!=', False), ]  sale.rule_order_company  addons/sale/security/rules.xml:2-9
+
+switched off, these do nothing:
+  read write create unlink  sale.group_salesman  only [('name', '!=', 'old')]  inactive  sale.rule_archive  addons/sale/security/rules.xml:22-28
+
+fields for some users only:
+  debug  base.group_no_one; base.group_no_one only in developer mode  addons/sale/models.py:14-14
+  margin  sale.group_manager  addons/sale/models.py:12-12
+  note  base.group_user except base.group_portal  addons/sale/models.py:13-13
+  token  nobody, only the superuser  addons/sale/models.py:15-15
+
+decided in code too, look at it:
+  _check_access  sale  addons/sale/models.py:17-18
+
+switched by code:
+  sale.rule_archive  addons/sale/__init__.py:6-8
+
+not certain:
+  addons/sale/__init__.py:6: code changes groups or access records
+[0]
+
+$ om-struct access sale.order -m stock
+sale.order  access, seen from stock
+model_id:id for a CSV file: model_sale_order
+
+grants, a user needs one of them:
+  read write create  sale.group_salesman  sale.access_order_salesman  addons/sale/security/ir.model.access.csv:2-2
+  read write create unlink  sale.group_manager  sale.access_order_manager  addons/sale/security/ir.model.access.csv:3-3
+  read  base.group_portal  sale.access_order_portal  addons/sale/security/ir.model.access.csv:4-4
+  read (create not certain)  stock.group_stock  stock.access_order_stock  addons/stock/security/access.xml:2-10
+
+rules of groups, a record needs one of those that apply to the user; if none applies, they do not narrow:
+  read write create unlink  sale.group_salesman, base.group_portal  only [('user_id', '=', user.id)]  sale.rule_order_own  addons/sale/security/rules.xml:10-15
+  read write create unlink  sale.group_manager  only [('name', '!=', False)]  sale.rule_order_all  [stock > sale]  addons/stock/security/access.xml:11-13  addons/sale/security/rules.xml:16-21
+
+restrictions for everyone, a record needs all of them:
+  read write create unlink  only [ ('partner_id', '!=', False), ]  sale.rule_order_company  addons/sale/security/rules.xml:2-9
+
+switched off, these do nothing:
+  read write create unlink  sale.group_salesman  only [('name', '!=', 'old')]  inactive  sale.rule_archive  addons/sale/security/rules.xml:22-28
+
+fields for some users only:
+  debug  base.group_no_one; base.group_no_one only in developer mode  addons/sale/models.py:14-14
+  margin  sale.group_manager  addons/sale/models.py:12-12
+  note  base.group_user except base.group_portal  addons/sale/models.py:13-13
+  token  nobody, only the superuser  addons/sale/models.py:15-15
+
+decided in code too, look at it:
+  _check_access  sale  addons/sale/models.py:17-18
+
+switched by code:
+  sale.rule_archive  addons/sale/__init__.py:6-8
+
+not certain:
+  addons/sale/__init__.py:6: code changes groups or access records
+  addons/stock/security/access.xml:2: code computes perm_create of stock.access_order_stock
+[0]
+
+$ om-struct access sale.product -m sale
+sale.product  access, seen from sale
+_inherits: sale.template via template_id; its rules and restrictions apply too, its fields need access to it: om-struct access sale.template -m sale
+model_id:id for a CSV file: model_sale_product
+
+grants, a user needs one of them:
+  read write create  sale.group_salesman  sale.access_product  addons/sale/security/ir.model.access.csv:5-5
+[0]
+
+$ om-struct access sale.log -m sale
+sale.log  access, seen from sale
+model_id:id for a CSV file: model_sale_log
+
+no grants: only the superuser can use it
+
+access records, none of them grants anything:
+  nothing  everyone  sale.access_log  addons/sale/security/ir.model.access.csv:8-8
+[0]
+
+$ om-struct access sale.mixin -m sale
+sale.mixin  access, seen from sale
+model_id:id for a CSV file: model_sale_mixin
+
+no grants; an abstract model has no records of its own
+[0]
+
+$ om-struct access sale.order --group sale.group_salesman -m sale
+sale.order  access of sale.group_salesman, seen from sale
+with the implied base.group_no_one, base.group_user
+
+read write create  yes, only some records, but code decides too
+  grants, one is enough:
+    read write create  sale.group_salesman  sale.access_order_salesman  addons/sale/security/ir.model.access.csv:2-2
+  rules of groups, a record needs one of them:
+    read write create unlink  sale.group_salesman, base.group_portal  only [('user_id', '=', user.id)]  sale.rule_order_own  addons/sale/security/rules.xml:10-15
+  restrictions for everyone, a record needs all of them:
+    read write create unlink  only [ ('partner_id', '!=', False), ]  sale.rule_order_company  addons/sale/security/rules.xml:2-9
+
+unlink  no, granted to sale.group_manager
+
+hidden fields:
+  debug  base.group_no_one; base.group_no_one only in developer mode  addons/sale/models.py:14-14
+  margin  sale.group_manager  addons/sale/models.py:12-12
+  token  nobody, only the superuser  addons/sale/models.py:15-15
+
+decided in code too, look at it:
+  _check_access  sale  addons/sale/models.py:17-18
+
+switched by code:
+  read write create unlink  sale.group_salesman  only [('name', '!=', 'old')]  inactive  sale.rule_archive  addons/sale/security/rules.xml:22-28  switched in addons/sale/__init__.py:6-8
+
+not certain:
+  addons/sale/__init__.py:6: code changes groups or access records
+[0]
+
+$ om-struct access sale.order --group sale.group_manager -m stock
+sale.order  access of sale.group_manager, seen from stock
+with the implied base.group_no_one, base.group_user, sale.group_salesman
+
+read write create  yes, only some records, but code decides too
+  grants, one is enough:
+    read write create  sale.group_salesman  sale.access_order_salesman  addons/sale/security/ir.model.access.csv:2-2
+    read write create unlink  sale.group_manager  sale.access_order_manager  addons/sale/security/ir.model.access.csv:3-3
+  rules of groups, a record needs one of them:
+    read write create unlink  sale.group_salesman, base.group_portal  only [('user_id', '=', user.id)]  sale.rule_order_own  addons/sale/security/rules.xml:10-15
+    read write create unlink  sale.group_manager  only [('name', '!=', False)]  sale.rule_order_all  [stock > sale]  addons/stock/security/access.xml:11-13  addons/sale/security/rules.xml:16-21
+  restrictions for everyone, a record needs all of them:
+    read write create unlink  only [ ('partner_id', '!=', False), ]  sale.rule_order_company  addons/sale/security/rules.xml:2-9
+
+unlink  yes, only some records, but code decides too
+  grants, one is enough:
+    read write create unlink  sale.group_manager  sale.access_order_manager  addons/sale/security/ir.model.access.csv:3-3
+  rules of groups, a record needs one of them:
+    read write create unlink  sale.group_salesman, base.group_portal  only [('user_id', '=', user.id)]  sale.rule_order_own  addons/sale/security/rules.xml:10-15
+    read write create unlink  sale.group_manager  only [('name', '!=', False)]  sale.rule_order_all  [stock > sale]  addons/stock/security/access.xml:11-13  addons/sale/security/rules.xml:16-21
+  restrictions for everyone, a record needs all of them:
+    read write create unlink  only [ ('partner_id', '!=', False), ]  sale.rule_order_company  addons/sale/security/rules.xml:2-9
+
+hidden fields:
+  debug  base.group_no_one; base.group_no_one only in developer mode  addons/sale/models.py:14-14
+  token  nobody, only the superuser  addons/sale/models.py:15-15
+
+decided in code too, look at it:
+  _check_access  sale  addons/sale/models.py:17-18
+
+switched by code:
+  read write create unlink  sale.group_salesman  only [('name', '!=', 'old')]  inactive  sale.rule_archive  addons/sale/security/rules.xml:22-28  switched in addons/sale/__init__.py:6-8
+
+not certain:
+  addons/sale/__init__.py:6: code changes groups or access records
+  addons/stock/security/access.xml:2: code computes perm_create of stock.access_order_stock
+[0]
+
+$ om-struct access sale.order --group base.group_portal -m sale
+sale.order  access of base.group_portal, seen from sale
+
+read  yes, only some records, but code decides too
+  grants, one is enough:
+    read  base.group_portal  sale.access_order_portal  addons/sale/security/ir.model.access.csv:4-4
+  rules of groups, a record needs one of them:
+    read write create unlink  sale.group_salesman, base.group_portal  only [('user_id', '=', user.id)]  sale.rule_order_own  addons/sale/security/rules.xml:10-15
+  restrictions for everyone, a record needs all of them:
+    read write create unlink  only [ ('partner_id', '!=', False), ]  sale.rule_order_company  addons/sale/security/rules.xml:2-9
+
+write create  no, granted to sale.group_salesman and to those that imply it: sale.group_manager
+
+unlink  no, granted to sale.group_manager
+
+hidden fields:
+  debug  base.group_no_one; base.group_no_one only in developer mode  addons/sale/models.py:14-14
+  margin  sale.group_manager  addons/sale/models.py:12-12
+  note  base.group_user except base.group_portal  addons/sale/models.py:13-13
+  token  nobody, only the superuser  addons/sale/models.py:15-15
+
+decided in code too, look at it:
+  _check_access  sale  addons/sale/models.py:17-18
+
+not certain:
+  addons/sale/__init__.py:6: code changes groups or access records
+[0]
+
+$ om-struct access sale.order --group sale.group_discount -m sale
+sale.order  access of sale.group_discount, seen from sale
+every user is also in one of base.group_user, base.group_portal, base.group_public: add it with --group
+
+read  no, granted to base.group_portal, sale.group_salesman and to those that imply it: sale.group_manager
+
+write create  no, granted to sale.group_salesman and to those that imply it: sale.group_manager
+
+unlink  no, granted to sale.group_manager
+
+hidden fields, counted without base.group_user, base.group_portal, base.group_public:
+  debug  base.group_no_one; base.group_no_one only in developer mode  addons/sale/models.py:14-14
+  margin  sale.group_manager  addons/sale/models.py:12-12
+  note  base.group_user except base.group_portal  addons/sale/models.py:13-13
+  token  nobody, only the superuser  addons/sale/models.py:15-15
+
+decided in code too, look at it:
+  _check_access  sale  addons/sale/models.py:17-18
+
+not certain:
+  addons/sale/__init__.py:6: code changes groups or access records
+[0]
+
+$ om-struct access sale.product --group sale.group_salesman -m sale
+sale.product  access of sale.group_salesman, seen from sale
+with the implied base.group_no_one, base.group_user
+
+read write  yes, only some records
+  grants, one is enough:
+    read write create  sale.group_salesman  sale.access_product  addons/sale/security/ir.model.access.csv:5-5
+  its sale.template via template_id:
+    restrictions for everyone, a record needs all of them:
+      read write create unlink  only [('title', '!=', False)]  sale.rule_template  addons/sale/security/rules.xml:29-33
+
+create  no, creating it also creates its sale.template: create on it is granted to sale.group_manager
+
+unlink  no, granted to nobody
+[0]
+
+$ om-struct access sale.product --group sale.group_manager -m sale
+sale.product  access of sale.group_manager, seen from sale
+with the implied base.group_no_one, base.group_user, sale.group_salesman
+
+read write  yes, only some records
+  grants, one is enough:
+    read write create  sale.group_salesman  sale.access_product  addons/sale/security/ir.model.access.csv:5-5
+  its sale.template via template_id:
+    restrictions for everyone, a record needs all of them:
+      read write create unlink  only [('title', '!=', False)]  sale.rule_template  addons/sale/security/rules.xml:29-33
+
+create  yes, only some records
+  grants, one is enough:
+    read write create  sale.group_salesman  sale.access_product  addons/sale/security/ir.model.access.csv:5-5
+  its sale.template via template_id:
+    restrictions for everyone, a record needs all of them:
+      read write create unlink  only [('title', '!=', False)]  sale.rule_template  addons/sale/security/rules.xml:29-33
+  creating it also creates its sale.template: create on it is granted too
+
+unlink  no, granted to nobody
+[0]
+
+$ om-struct access sale.product --group base.group_portal -m sale
+sale.product  access of base.group_portal, seen from sale
+
+read write  no, granted to sale.group_salesman
+
+create  no, granted to sale.group_manager
+
+unlink  no, granted to nobody
+
+_inherits: sale.template via template_id; read on it is closed, so its fields cannot be read, except those that sale.product declares itself: om-struct access sale.template --group base.group_portal -m sale
+[0]
+
+$ om-struct access sale.order margin note debug token name -m sale
+sale.order.margin  visible to sale.group_manager, seen from sale
+groups written in:
+  sale  addons/sale/models.py:12-12
+the model: om-struct access sale.order -m sale
+
+sale.order.note  visible to base.group_user except base.group_portal, seen from sale
+groups written in:
+  sale  addons/sale/models.py:13-13
+the model: om-struct access sale.order -m sale
+
+sale.order.debug  visible to base.group_no_one; base.group_no_one only in developer mode, seen from sale
+groups written in:
+  sale  addons/sale/models.py:14-14
+the model: om-struct access sale.order -m sale
+
+sale.order.token  visible to nobody, only the superuser, seen from sale
+groups written in:
+  sale  addons/sale/models.py:15-15
+the model: om-struct access sale.order -m sale
+
+sale.order.name  visible to everyone who can read the model, seen from sale
+the model: om-struct access sale.order -m sale
+[0]
+
+$ om-struct access sale.order.partner_id.signup_token -m sale
+sale.order.partner_id  visible to everyone who can read the model
+res.partner.signup_token  visible to base.group_system, seen from sale
+groups written in:
+  base  odoo/odoo/addons/base/models.py:28-28
+the model: om-struct access res.partner -m sale
+[0]
+
+$ om-struct access sale.order margin name --group sale.group_salesman -m sale
+sale.order.margin  hidden from sale.group_salesman, seen from sale
+groups: sale.group_manager
+groups written in:
+  sale  addons/sale/models.py:12-12
+the model: om-struct access sale.order --group sale.group_salesman -m sale
+
+sale.order.name  visible to sale.group_salesman, seen from sale
+the model: om-struct access sale.order --group sale.group_salesman -m sale
+[0]
+
+$ om-struct access sale.order note --group base.group_portal -m sale
+sale.order.note  hidden from base.group_portal, seen from sale
+groups: base.group_user except base.group_portal
+groups written in:
+  sale  addons/sale/models.py:13-13
+the model: om-struct access sale.order --group base.group_portal -m sale
+[0]
+
+$ om-struct access --from stock -m stock
+access written in stock, seen from stock
+groups and what they imply: om-struct group --from stock -m stock
+
+grants, a user needs one of them:
+  sale.order  read (create not certain)  stock.group_stock  stock.access_order_stock  addons/stock/security/access.xml:2-10
+  stock.letter  read  stock.group_stock  stock.access_letter  addons/stock/security/access.xml:14-19
+
+rules of groups, a record needs one of those that apply to the user; if none applies, they do not narrow:
+  sale.order  read write create unlink  sale.group_manager  only [('name', '!=', False)]  sale.rule_order_all  [stock > sale]  addons/stock/security/access.xml:11-13  addons/sale/security/rules.xml:16-21
+[0]
+
+$ om-struct access sale.order --from stock -m stock
+sale.order  access from stock, seen from stock
+
+grants, a user needs one of them:
+  read (create not certain)  stock.group_stock  stock.access_order_stock  addons/stock/security/access.xml:2-10
+
+rules of groups, a record needs one of those that apply to the user; if none applies, they do not narrow:
+  read write create unlink  sale.group_manager  only [('name', '!=', False)]  sale.rule_order_all  [stock > sale]  addons/stock/security/access.xml:11-13  addons/sale/security/rules.xml:16-21
+[0]
+
+$ om-struct access --from sale -m sale
+access written in sale, seen from sale
+groups and what they imply: om-struct group --from sale -m sale
+
+grants, a user needs one of them:
+  sale.log  nothing  everyone  sale.access_log  addons/sale/security/ir.model.access.csv:8-8
+  sale.order  read write create  sale.group_salesman  sale.access_order_salesman  addons/sale/security/ir.model.access.csv:2-2
+  sale.order  read write create unlink  sale.group_manager  sale.access_order_manager  addons/sale/security/ir.model.access.csv:3-3
+  sale.order  read  base.group_portal  sale.access_order_portal  addons/sale/security/ir.model.access.csv:4-4
+  sale.product  read write create  sale.group_salesman  sale.access_product  addons/sale/security/ir.model.access.csv:5-5
+  sale.template  read  sale.group_salesman  sale.access_template  addons/sale/security/ir.model.access.csv:6-6
+  sale.template  read write create unlink  sale.group_manager  sale.access_template_manager  addons/sale/security/ir.model.access.csv:7-7
+
+rules of groups, a record needs one of those that apply to the user; if none applies, they do not narrow:
+  sale.order  read write create unlink  sale.group_salesman, base.group_portal  only [('user_id', '=', user.id)]  sale.rule_order_own  addons/sale/security/rules.xml:10-15
+  sale.order  read write create unlink  sale.group_manager  all records  sale.rule_order_all  addons/sale/security/rules.xml:16-21
+
+restrictions for everyone, a record needs all of them:
+  sale.order  read write create unlink  only [ ('partner_id', '!=', False), ]  sale.rule_order_company  addons/sale/security/rules.xml:2-9
+  sale.template  read write create unlink  only [('title', '!=', False)]  sale.rule_template  addons/sale/security/rules.xml:29-33
+
+switched off, these do nothing:
+  sale.order  read write create unlink  sale.group_salesman  only [('name', '!=', 'old')]  inactive  sale.rule_archive  addons/sale/security/rules.xml:22-28
+
+fields for some users only:
+  sale.order.debug  base.group_no_one; base.group_no_one only in developer mode  addons/sale/models.py:14-14
+  sale.order.margin  sale.group_manager  addons/sale/models.py:12-12
+  sale.order.note  base.group_user except base.group_portal  addons/sale/models.py:13-13
+  sale.order.token  nobody, only the superuser  addons/sale/models.py:15-15
+[0]
+
+$ om-struct access sale.log --from stock -m stock
+sale.log  access from stock, seen from stock
+none
+[0]
+
+$ om-struct group -m stock
+groups, seen from stock
+base.group_no_one  "Technical Features"  [base]  odoo/odoo/addons/base/security/groups.xml:2-2
+base.group_portal  "Portal"  [base]  odoo/odoo/addons/base/security/groups.xml:7-7
+base.group_public  "Public"  [base]  odoo/odoo/addons/base/security/groups.xml:8-8
+base.group_system  "Administrator"  implies base.group_user, sale.group_manager, stock.group_stock  [stock > sale > base]  addons/stock/security/groups.xml:6-8
+base.group_user  "User"  implies base.group_no_one  [base]  odoo/odoo/addons/base/security/groups.xml:3-6
+sale.group_discount  "Discounts"  [sale]  addons/sale/security/groups.xml:18-18
+sale.group_manager  "Sales / Administrator"  implies sale.group_salesman  [sale]  addons/sale/security/groups.xml:12-17
+sale.group_salesman  "Sales / Own Documents"  implies base.group_user  [sale]  addons/sale/security/groups.xml:7-11
+stock.group_stock  "Stock"  implies base.group_user  [stock]  addons/stock/security/groups.xml:2-5
+[0]
+
+$ om-struct group --from stock -m stock
+groups written in stock, seen from stock
+base.group_system  "Administrator"  implies stock.group_stock  [stock > sale > base]  addons/stock/security/groups.xml:6-8
+stock.group_stock  "Stock"  implies base.group_user  [stock]  addons/stock/security/groups.xml:2-5
+[0]
+
+$ om-struct group base.group_user -m stock
+base.group_user  "User", seen from stock
+excludes base.group_portal, base.group_public
+
+implies:
+  base.group_no_one  "Technical Features"  base  odoo/odoo/addons/base/security/groups.xml:3-6
+
+implied by:
+  base.group_system  "Administrator"  base  odoo/odoo/addons/base/security/groups.xml:9-12
+  sale.group_salesman  "Sales / Own Documents"  sale  addons/sale/security/groups.xml:7-11
+  stock.group_stock  "Stock"  stock  addons/stock/security/groups.xml:2-5
+  sale.group_manager  "Sales / Administrator"  via sale.group_salesman
+
+grants of its own, the implied groups add theirs:
+  res.partner  read write create  base.access_partner  odoo/odoo/addons/base/security/ir.model.access.csv:2-2
+
+fields:
+  sale.order.note  base.group_user except base.group_portal  addons/sale/models.py:13-13
+
+defined in:
+  base  odoo/odoo/addons/base/security/groups.xml:3-6
+[0]
+
+$ om-struct group base.group_system -m stock
+base.group_system  "Administrator", seen from stock
+
+implies:
+  base.group_user  "User"  base  odoo/odoo/addons/base/security/groups.xml:9-12
+  sale.group_manager  "Sales / Administrator"  sale  addons/sale/security/groups.xml:12-17
+  stock.group_stock  "Stock"  stock  addons/stock/security/groups.xml:6-8
+  base.group_no_one  "Technical Features"  via base.group_user
+  sale.group_salesman  "Sales / Own Documents"  via sale.group_manager
+
+fields:
+  res.partner.signup_token  base.group_system  odoo/odoo/addons/base/models.py:28-28
+
+defined in:
+  stock  addons/stock/security/groups.xml:6-8
+  sale  addons/sale/security/groups.xml:12-17
+  base  odoo/odoo/addons/base/security/groups.xml:9-12
+[0]
+
+$ om-struct group base.group_no_one -m sale
+base.group_no_one  "Technical Features", seen from sale
+fields: only in developer mode; access and rules: always
+
+implied by:
+  base.group_user  "User"  base  odoo/odoo/addons/base/security/groups.xml:3-6
+  base.group_system  "Administrator"  via base.group_user, sale.group_manager
+  sale.group_manager  "Sales / Administrator"  via sale.group_salesman
+  sale.group_salesman  "Sales / Own Documents"  via base.group_user
+
+fields:
+  sale.order.debug  base.group_no_one; base.group_no_one only in developer mode  addons/sale/models.py:14-14
+
+defined in:
+  base  odoo/odoo/addons/base/security/groups.xml:2-2
+[0]
+
+$ om-struct group sale.group_salesman -m sale
+sale.group_salesman  "Sales / Own Documents", seen from sale
+privilege: sale.privilege_sales
+
+implies:
+  base.group_user  "User"  sale  addons/sale/security/groups.xml:7-11
+  base.group_no_one  "Technical Features"  via base.group_user
+
+implied by:
+  sale.group_manager  "Sales / Administrator"  sale  addons/sale/security/groups.xml:12-17
+  base.group_system  "Administrator"  via sale.group_manager
+
+grants of its own, the implied groups add theirs:
+  sale.order  read write create  sale.access_order_salesman  addons/sale/security/ir.model.access.csv:2-2
+  sale.product  read write create  sale.access_product  addons/sale/security/ir.model.access.csv:5-5
+  sale.template  read  sale.access_template  addons/sale/security/ir.model.access.csv:6-6
+
+rules of its own:
+  sale.order  read write create unlink  only [('user_id', '=', user.id)]  sale.rule_order_own  addons/sale/security/rules.xml:10-15
+  sale.order  read write create unlink  only [('name', '!=', 'old')]  inactive  sale.rule_archive  addons/sale/security/rules.xml:22-28
+
+defined in:
+  sale  addons/sale/security/groups.xml:7-11
+
+not certain:
+  addons/sale/__init__.py:6: code changes groups or access records
+[0]
+
+$ om-struct group sale.group_discount -m quiet
+sale.group_discount  "Discounts", seen from quiet
+
+implied by:
+  base.group_user  "User"  quiet  addons/quiet/security/groups.xml:2-4
+  base.group_system  "Administrator"  via base.group_user, sale.group_manager
+  sale.group_manager  "Sales / Administrator"  via sale.group_salesman
+  sale.group_salesman  "Sales / Own Documents"  via base.group_user
+
+switched on by a setting:
+  res.config.settings.group_discount  gives it to base.group_user  addons/sale/models.py:45-45
+
+defined in:
+  sale  addons/sale/security/groups.xml:18-18
+[0]
+
+$ om-struct group sale.rule_archive -m sale
+no group sale.rule_archive, seen from sale
+[0]
+
+$ om-struct module stock
+stock  addons/stock
+depends: sale
+
+extends sale.order  Order  addons/stock/models.py:6-10
+new portal.mixin  Portal  addons/stock/models.py:13-14
+new stock.letter  Letter  addons/stock/models.py:17-19
+
+new group stock.group_stock  "Stock"  addons/stock/security/groups.xml:2-5
+extends group base.group_system  "Administrator"  addons/stock/security/groups.xml:6-8
+
+fields: om-struct field --from stock -m stock
+methods: om-struct method --from stock -m stock
+access: om-struct access --from stock -m stock
+groups: om-struct group --from stock -m stock
+[0]
+
+$ om-struct module quiet
+quiet  addons/quiet
+depends: sale
+
+no models
+
+extends group base.group_user  "User"  addons/quiet/security/groups.xml:2-4
+
+groups: om-struct group --from quiet -m quiet
+[0]
+
+$ om-struct module sale
+sale  addons/sale
+depends: base
+
+new sale.order  Order  addons/sale/models.py:6-18
+new sale.product  Product  addons/sale/models.py:21-25
+new sale.template  Template  addons/sale/models.py:28-31
+new sale.log  Log  addons/sale/models.py:34-35
+new sale.mixin  Mixin  addons/sale/models.py:38-39
+extends res.config.settings  Settings  addons/sale/models.py:42-45
+
+new group sale.group_salesman  "Sales / Own Documents"  addons/sale/security/groups.xml:7-11
+new group sale.group_manager  "Sales / Administrator"  addons/sale/security/groups.xml:12-17
+extends group base.group_system  "Administrator"  addons/sale/security/groups.xml:12-17
+new group sale.group_discount  "Discounts"  addons/sale/security/groups.xml:18-18
+
+fields: om-struct field --from sale -m sale
+methods: om-struct method --from sale -m sale
+access: om-struct access --from sale -m sale
+groups: om-struct group --from sale -m sale
+[0]
+
+$ om-struct find salesman -m sale
+sale.group_salesman  group  "Sales / Own Documents"  [sale]  addons/sale/security/groups.xml:7-11
+[0]
+
+$ om-struct find administrator -m stock
+base.group_system  group  "Administrator"  [stock > sale > base]  addons/stock/security/groups.xml:6-8
+sale.group_manager  group  "Sales / Administrator"  [sale]  addons/sale/security/groups.xml:12-17
+[0]
+
+$ om-struct access sale.order nothing -m sale
+sale.order has no nothing, seen from sale
+[0]
+
+$ om-struct access sale.ordr -m sale
+no model sale.ordr, seen from sale
+similar: sale.order
+[0]
+
+$ om-struct group sale.group_salesmen -m sale
+no group sale.group_salesmen, seen from sale
+similar: sale.group_salesman, sale.group_manager, base.group_system
+[0]
+
+$ om-struct group stock.group_stock -m sale
+no group stock.group_stock, seen from sale
+but only stock adds it, which depends on sale: do not use it here
+[0]
+
+$ om-struct group far.group_user -m far
+no sources have group far.group_user, seen from far
+similar: base.group_user
+it is not certain that it does not exist:
+  module no_such_module is not loaded: not found in any addons directory
+[0]
+
+$ om-struct access sale.order --group sale.group_salesmen -m sale
+error: no group sale.group_salesmen, seen from sale
+similar: sale.group_salesman, sale.group_manager, base.group_system
+[2]
+
+$ om-struct access sale.order --group base.group_user --group base.group_portal -m sale
+error: base.group_portal and base.group_user exclude each other, no user has both
+[2]
+
+$ om-struct access sale.order --group sale.group_salesman --group base.group_portal -m sale
+error: sale.group_salesman implies base.group_user, which excludes base.group_portal: no user has both
+[2]
+
+$ om-struct access sale.order --group sale.group_discount --group base.group_user -m quiet
+sale.order  access of sale.group_discount, base.group_user, seen from quiet
+with the implied base.group_no_one
+
+read write create  no, granted to sale.group_salesman and to those that imply it: sale.group_manager
+
+unlink  no, granted to sale.group_manager
+
+hidden fields:
+  debug  base.group_no_one; base.group_no_one only in developer mode  addons/sale/models.py:14-14
+  margin  sale.group_manager  addons/sale/models.py:12-12
+  token  nobody, only the superuser  addons/sale/models.py:15-15
+
+decided in code too, look at it:
+  _check_access  sale  addons/sale/models.py:17-18
+
+not certain:
+  addons/sale/__init__.py:6: code changes groups or access records
+[0]
+
+$ om-struct check shop
+shop: 21 problems in 4 fields and methods and 15 access records
+addons/shop/__manifest__.py:10  data: no file security/rule.xml
+addons/shop/models.py:13  shop.shelf.line: no grants, only the superuser can use it; add them to security/ir.model.access.csv
+addons/shop/models.py:22  shelf_note groups: no group sale.group_menager; similar: sale.group_manager
+addons/shop/security/groups.xml:4  res.groups has no category_id
+addons/shop/security/groups.xml:5  implied_ids: shop.group_lead is created later, on line 11: put it above
+addons/shop/security/groups.xml:7  shop.group_both implies base.group_portal and base.group_user, which exclude each other
+addons/shop/security/groups.xml:13  implied_ids: a syntax error: Expected `,`, found `]`
+addons/shop/security/ir.model.access.csv:2  group_id:id: no group sale.group_salesmen; similar: sale.group_salesman, sale.group_manager, base.group_system
+addons/shop/security/ir.model.access.csv:3  group_id:id: no group stock.group_stock; but stock adds it: put it into depends
+addons/shop/security/ir.model.access.csv:4  model_id:id: no model has the id model_shop_shlf; similar: model_shop_shelf
+addons/shop/security/ir.model.access.csv:5  model_id:id: shop has no class of sale.log, so there is no shop.model_sale_log; write sale.model_sale_log
+addons/shop/security/ir.model.access.csv:6  shop.shelf: grants read write to everyone, visitors of the website too; name a group
+addons/shop/security/ir.model.access.csv:7  group_id:id: shop.group_shop is created later, in security/groups.xml: put that file earlier in data
+addons/shop/security/portal_rules.xml:1  not in data of __manifest__.py, so Odoo does not read it
+addons/shop/security/rules.xml:4  domain_force: res.partner has no nme; similar: name
+addons/shop/security/rules.xml:4  domain_force: shop.shelf has no compny_id; similar: company_id
+addons/shop/security/rules.xml:8  domain_force: a syntax error: unexpected EOF while parsing
+addons/shop/security/rules.xml:13  global: the rule has groups, so it is not global; remove global or groups
+addons/shop/security/rules.xml:17  global: not true or false; for groups there is the field groups
+addons/shop/security/rules.xml:19  Odoo 19.0 has no model ir.access: write a record of ir.model.access
+addons/shop/security/rules.xml:23  model_id: no model shop.shlf; similar: shop.shelf
+never checked: tests, names of arguments in overrides, views and files of data except names of groups and access rights
+[1]
+
+$ om-struct check broken
+broken: not fully checked, 0 problems in the rest
+  addons/broken/security/groups.xml:4: expected 'record' tag, not 'data' at 4:5
+never checked: tests, names of arguments in overrides, views and files of data except names of groups and access rights
+[1]
+
+$ om-struct check stock
+stock: 0 problems in 1 fields and methods and 5 access records
+never checked: tests, names of arguments in overrides, views and files of data except names of groups and access rights
+[0]
+
+$ om-struct access
+error: name a model or --from MODULE: om-struct access MODEL [FIELD...] [-m MODULE] [--from MODULE] [--group GROUP...]
+[2]
+
+$ om-struct access --group base.group_user
+error: name a model: om-struct access MODEL [FIELD...] [-m MODULE] [--from MODULE] [--group GROUP...]
+[2]
+
+$ om-struct access sale.order --from sale --group base.group_user
+error: --from tells what is written, --group what follows from all of it, use one of them: om-struct access MODEL [FIELD...] [-m MODULE] [--from MODULE] [--group GROUP...]
+[2]
+
+$ om-struct access sale.order margin --from sale
+error: --from is not for a named field: om-struct access MODEL [FIELD...] [-m MODULE] [--from MODULE] [--group GROUP...]
+[2]
+
+$ om-struct access sale.order.margin --from sale
+error: --from is not for a named field: om-struct access MODEL [FIELD...] [-m MODULE] [--from MODULE] [--group GROUP...]
+[2]
+
+$ om-struct field sale.order --group base.group_user
+error: --group is only for access: om-struct field MODEL [FIELD...] [-m MODULE] [--from MODULE] [--code]
+[2]
+
+$ om-struct group base.group_user --from sale
+error: --from is only for the list of groups: om-struct group [GROUP] [-m MODULE] [--from MODULE]
+[2]
+
+$ om-struct group a b
+error: one word too many, b: om-struct group [GROUP] [-m MODULE] [--from MODULE]
+[2]
+
+$ om-struct module sale --from sale
+error: --from is only for model, field, method, access, group and find: om-struct module [MODULE]
+[2]
+
+$ om-struct group stock.group_stock -m stock
+stock.group_stock  "Stock", seen from stock
+
+implies:
+  base.group_user  "User"  stock  addons/stock/security/groups.xml:2-5
+  base.group_no_one  "Technical Features"  via base.group_user
+
+implied by:
+  base.group_system  "Administrator"  stock  addons/stock/security/groups.xml:6-8
+
+grants of its own, the implied groups add theirs:
+  sale.order  read (create not certain)  stock.access_order_stock  addons/stock/security/access.xml:2-10
+  stock.letter  read  stock.access_letter  addons/stock/security/access.xml:14-19
+
+users of files of data who have it:
+  stock.user_keeper  addons/stock/views/order.xml:21-21
+
+server actions that only their groups may run:
+  stock.action_count  addons/stock/views/order.xml:6-6
+
+menus that name it:
+  stock.menu_stock  addons/stock/views/order.xml:4-4
+
+views and templates that name it:
+  stock.view_order  addons/stock/views/order.xml:12 field name, 13 hides field note
+
+other records that name it:
+  ir.actions.report  stock.report_count  group_ids  addons/stock/views/order.xml:18-18
+
+named in code:
+  has_group  count  addons/stock/models.py:10-10
+
+defined in:
+  stock  addons/stock/security/groups.xml:2-5
+
+not certain:
+  addons/stock/security/access.xml:2: code computes perm_create of stock.access_order_stock
+[0]
+
+$ om-struct access stock.letter -m stock
+stock.letter  access, seen from stock
+model_id:id for a CSV file: model_stock_letter
+portal.mixin: a page of the site that checks the access token shows the record to anyone who has it
+
+grants, a user needs one of them:
+  read  stock.group_stock  stock.access_letter  addons/stock/security/access.xml:14-19
+[0]
+
+$ om-struct access sale.order note name --group base.group_user -m stock
+sale.order.note  visible to base.group_user, which cannot read sale.order, seen from stock
+groups: base.group_user except base.group_portal
+groups written in:
+  sale  addons/sale/models.py:13-13
+
+views that look at groups themselves:
+  stock.view_order  hidden from stock.group_stock  addons/stock/views/order.xml:13
+the model: om-struct access sale.order --group base.group_user -m stock
+
+sale.order.name  visible to base.group_user, which cannot read sale.order, seen from stock
+
+views that look at groups themselves:
+  stock.view_order  shown to stock.group_stock  addons/stock/views/order.xml:12
+the model: om-struct access sale.order --group base.group_user -m stock
+[0]
+
+$ om-struct access res.users -m sale
+res.users  access, seen from sale
+model_id:id for a CSV file: base.model_res_users
+SELF_READABLE_FIELDS, SELF_WRITEABLE_FIELDS: users read and change these fields of their own record without the rights below
+
+no grants: only the superuser can use it
+[0]
+
+$ om-struct access sale.mixin --group sale.group_salesman -m sale
+sale.mixin  access of sale.group_salesman, seen from sale
+with the implied base.group_no_one, base.group_user
+
+no grants; an abstract model has no records of its own
+[0]

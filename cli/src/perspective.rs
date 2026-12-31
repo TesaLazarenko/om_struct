@@ -3,31 +3,31 @@
 
 //! Whose eyes the question is asked with, and what to say about names that they do not see.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use om_struct::{
-    DefinitionRef, Extent, Gap, Lookup, ModelName, ModelRef, ModuleRef, Problem, Snapshot, View,
+    DefinitionRef, Extent, Gap, GroupRef, Lookup, ModelName, ModelRef, ModuleRef, Problem,
+    Snapshot, View,
 };
 
 use crate::Mistake;
 use crate::arguments::{Command, Request};
 use crate::listing::is_of;
-use crate::plain;
+use crate::members::Members;
+use crate::plain::{self, PlainNames};
 use crate::similar::similar;
 
 /// All modules, shared by the points of view of several of them.
 pub(crate) struct Sources<'s> {
     pub(crate) snapshot: &'s Snapshot,
     current: PathBuf,
-    everything: OnceCell<View>,
-    /// The modules that write each name in a class.
-    writers: OnceCell<BTreeMap<String, BTreeSet<String>>>,
-    /// The modules that define each name in ordinary Python code.
-    plain: RefCell<BTreeMap<String, BTreeSet<String>>>,
-    of_framework: OnceCell<BTreeSet<String>>,
+    everything: OnceLock<View>,
+    members: OnceLock<Members>,
+    plain: Mutex<PlainNames>,
+    of_framework: OnceLock<BTreeSet<String>>,
 }
 
 /// The module in this directory, when the word is not a module but a path to one.
@@ -43,13 +43,12 @@ pub(crate) fn module_at(snapshot: &Snapshot, current: &Path, word: &str) -> Opti
 
 /// The models as one module or all modules see them.
 pub(crate) struct Perspective<'s> {
-    sources: Rc<Sources<'s>>,
+    sources: Arc<Sources<'s>>,
     pub(crate) view: View,
     module: Option<String>,
     /// ` -m MODULE` for the commands in answers, when the question had it.
     pub(crate) option: String,
     visible: BTreeSet<String>,
-    names: OnceCell<BTreeSet<String>>,
     /// The models that inherit each model under another name.
     heirs: OnceCell<BTreeMap<String, BTreeSet<String>>>,
     /// Python classes of the ORM that every model has.
@@ -80,10 +79,10 @@ impl<'s> Sources<'s> {
         Self {
             snapshot,
             current: current.to_owned(),
-            everything: OnceCell::new(),
-            writers: OnceCell::new(),
-            plain: RefCell::default(),
-            of_framework: OnceCell::new(),
+            everything: OnceLock::new(),
+            members: OnceLock::new(),
+            plain: Mutex::default(),
+            of_framework: OnceLock::new(),
         }
     }
 
@@ -91,18 +90,8 @@ impl<'s> Sources<'s> {
         self.everything.get_or_init(|| self.snapshot.view_all())
     }
 
-    fn writers(&self) -> &BTreeMap<String, BTreeSet<String>> {
-        self.writers.get_or_init(|| {
-            let mut found: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-            for module in self.snapshot.modules() {
-                let members = module.definitions().flat_map(|class| class.members());
-                for name in members.map(|member| member.name()) {
-                    let writers = found.entry(name.to_owned()).or_default();
-                    writers.insert(module.name().to_owned());
-                }
-            }
-            found
-        })
+    fn members(&self) -> &Members {
+        self.members.get_or_init(|| Members::of(self.snapshot))
     }
 
     /// Whether ordinary Python code of Odoo or of one of the modules defines the name.
@@ -112,15 +101,10 @@ impl<'s> Sources<'s> {
             let folder = base.and_then(|base| base.path().parent()?.parent());
             folder.map_or_default(plain::of_framework)
         });
-        of_framework.contains(name)
-            || modules.iter().any(|module| {
-                let mut plain = self.plain.borrow_mut();
-                let names = plain.entry(module.clone()).or_insert_with(|| {
-                    let module = self.snapshot.module(module);
-                    module.map_or_default(|module| plain::of_module(module.path()))
-                });
-                names.contains(name)
-            })
+        of_framework.contains(name) || {
+            let mut plain = self.plain.lock().unwrap_or_else(PoisonError::into_inner);
+            plain.are_in(self.snapshot, modules, name)
+        }
     }
 
     pub(crate) fn module(&self, name: &str) -> Result<ModuleRef<'s>, Mistake> {
@@ -212,7 +196,7 @@ impl<'s> Perspective<'s> {
     }
 
     /// The point of view of a module, or of all modules together.
-    pub(crate) fn of(sources: Rc<Sources<'s>>, module: Option<&str>) -> Result<Self, Mistake> {
+    pub(crate) fn of(sources: Arc<Sources<'s>>, module: Option<&str>) -> Result<Self, Mistake> {
         let view = match module {
             Some(name) => {
                 sources.module(name)?;
@@ -232,7 +216,6 @@ impl<'s> Perspective<'s> {
             .collect();
         Ok(Self {
             of_every_model,
-            names: OnceCell::new(),
             heirs: OnceCell::new(),
             visible: visible.collect(),
             module: module.map(ToOwned::to_owned),
@@ -250,12 +233,12 @@ impl<'s> Perspective<'s> {
 
     /// What a method that asks about these modules and names may use.
     pub(crate) fn optional(&self, modules: &BTreeSet<&str>, names: &BTreeSet<&str>) -> Optional {
-        let writers = self.sources.writers();
-        let strange = names.iter().filter(|name| !self.names().contains(**name));
+        let members = self.sources.members();
+        let strange = names.iter().filter(|name| !self.has_member(name));
         let mut asked: BTreeSet<&str> = modules.clone();
         let mut has_unknown = false;
         for name in strange {
-            if let Some(adders) = writers.get(*name) {
+            if let Some(adders) = members.writers(name) {
                 asked.extend(adders.iter().map(String::as_str));
                 continue;
             }
@@ -280,7 +263,7 @@ impl<'s> Perspective<'s> {
         if optional.modules.is_empty() && !optional.has_unknown {
             return false;
         }
-        if let Some(adders) = self.sources.writers().get(name) {
+        if let Some(adders) = self.sources.members().writers(name) {
             return !adders.is_disjoint(&optional.modules);
         }
         match self.sources.everything().model(name).found() {
@@ -322,27 +305,20 @@ impl<'s> Perspective<'s> {
 
     /// What is known about a name when its model is not.
     pub(crate) fn hint_for_name(&self, name: &str) -> Hint {
-        let adders = self.sources.writers().get(name);
+        let members = self.sources.members();
+        let adders = members.writers(name);
         let adding = adders.and_then(|adders| self.hint_from_adders(adders));
-        adding.unwrap_or_else(|| {
-            Hint::similar(&similar(name, self.names().iter().map(String::as_str)))
-        })
+        adding.unwrap_or_else(|| Hint::Similar(members.similar(name, &self.visible)))
     }
 
     /// Whether something in sight has a member with this name: a model or a class of Python.
     pub(crate) fn is_known_name(&self, name: &str) -> bool {
-        self.names().contains(name) || self.sources.is_plain_name(&self.visible, name)
+        self.has_member(name) || self.sources.is_plain_name(&self.visible, name)
     }
 
-    /// Names of the members of all visible models.
-    fn names(&self) -> &BTreeSet<String> {
-        self.names.get_or_init(|| {
-            let snapshot = self.sources.snapshot;
-            let modules = self.visible.iter().filter_map(|name| snapshot.module(name));
-            let classes = modules.flat_map(|module| module.definitions());
-            let members = classes.flat_map(|class| class.members());
-            members.map(|member| member.name().to_owned()).collect()
-        })
+    /// Whether a class of a visible module has a member with this name.
+    fn has_member(&self, name: &str) -> bool {
+        self.sources.members().are_written(&self.visible, name)
     }
 
     /// The module whose eyes these are.
@@ -383,6 +359,64 @@ impl<'s> Perspective<'s> {
                 Err(self.cannot_tell(&format!("no sources have model {name}"), &hint, &gaps))
             }
         }
+    }
+
+    /// The group, or what to answer when it is not there.
+    pub(crate) fn group(&self, xmlid: &str) -> Result<GroupRef<'_>, String> {
+        match self.view.group(xmlid) {
+            Lookup::Found(group) => Ok(group),
+            Lookup::Absent => {
+                let title = format!("no group {xmlid}, {}", self.title());
+                Err(format!("{title}\n{}", self.hint_for_group(xmlid).lines()))
+            }
+            Lookup::Unknown(gaps) => {
+                let hint = self.hint_for_group(xmlid);
+                Err(self.cannot_tell(&format!("no sources have group {xmlid}"), &hint, &gaps))
+            }
+        }
+    }
+
+    /// The view of all modules.
+    pub(crate) fn everything(&self) -> &View {
+        self.sources.everything()
+    }
+
+    pub(crate) fn hint_for_group(&self, xmlid: &str) -> Hint {
+        let elsewhere = self.sources.everything().group(xmlid).found();
+        let creator = elsewhere.and_then(|group| Some(group.definitions().last()?.module()));
+        let creator = creator.map(|module| module.name().to_owned());
+        let creator = creator.filter(|module| !self.sees(module));
+        self.hint_from_adders(&creator.into_iter().collect())
+            .unwrap_or_else(|| {
+                let groups = self.view.groups();
+                Hint::similar(&similar(xmlid, groups.iter().map(GroupRef::xmlid)))
+            })
+    }
+
+    /// Where a record of access that the module does not see comes from.
+    pub(crate) fn hint_for_record(&self, xmlid: &str) -> Hint {
+        let everything = self.sources.everything();
+        let is_known = everything
+            .access_records()
+            .any(|record| record.xmlid() == Some(xmlid));
+        let owner = xmlid.split('.').next().unwrap_or_default();
+        let owner = (is_known && !self.sees(owner)).then(|| owner.to_owned());
+        self.hint_from_adders(&owner.into_iter().collect())
+            .unwrap_or_else(|| {
+                let records = self.view.access_records();
+                let known: Vec<_> = records.filter_map(|record| record.xmlid()).collect();
+                Hint::similar(&similar(xmlid, known.into_iter()))
+            })
+    }
+
+    /// The reason with the path as in the rest of the answer.
+    pub(crate) fn reason(&self, gap: &Gap) -> String {
+        let reason = gap.to_string();
+        let Some(path) = gap.path() else {
+            return reason;
+        };
+        let rest = reason.strip_prefix(&*path.to_string_lossy());
+        rest.map_or(reason.clone(), |rest| format!("{}{rest}", self.path(path)))
     }
 
     /// The answer about a member that a model does not have.
@@ -501,7 +535,7 @@ impl<'s> Perspective<'s> {
 }
 
 impl Hint {
-    fn similar(names: &[&str]) -> Self {
+    pub(crate) fn similar(names: &[&str]) -> Self {
         Self::Similar(names.iter().map(|name| (*name).to_owned()).collect())
     }
 

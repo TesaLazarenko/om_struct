@@ -25,4 +25,8 @@ dump 20.0 20.0 & fourth=$!
 failed=0
 for job in $first $second $third $fourth; do wait "$job" || failed=1; done
 [ "$failed" = 0 ]
+for version in 17.0 18.0 19.0 20.0; do
+    target/oracle/venv-20.0/bin/python tests/oracle/records.py "target/oracle/$version/records.tsv" \
+        "$sources/$version/odoo/addons" "$sources/$version/addons"
+done
 OM_STRUCT_ODOO_SOURCES=$sources cargo test --profile quick --workspace --test oracle --test odoo odoo_ -- --ignored

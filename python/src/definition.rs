@@ -12,8 +12,10 @@ use pyo3::IntoPyObjectExt;
 use pyo3::prelude::*;
 
 use crate::errors::lost;
+use crate::group::GroupUse;
 use crate::kinds::EnumMember;
 use crate::place::{Extent, Location};
+use crate::record::{RecordDefinition, record_definitions};
 use crate::signature::Signature;
 use crate::value::{Argument, arguments};
 use crate::view::Delegation;
@@ -78,6 +80,23 @@ impl Module {
     #[getter]
     fn definitions(&self) -> PyResult<Vec<Definition>> {
         Ok(self.get()?.definitions().map(Definition::from).collect())
+    }
+
+    /// The files that the manifest names in `data`, in the order of loading.
+    #[getter]
+    fn data(&self) -> PyResult<Vec<&str>> {
+        Ok(self.get()?.data().collect())
+    }
+
+    /// Where the module names groups outside of access records and fields.
+    fn group_uses(&self, python: Python<'_>) -> PyResult<Vec<GroupUse>> {
+        python.detach(|| Ok(self.get()?.group_uses().into_iter().map(GroupUse).collect()))
+    }
+
+    /// The groups and access rights that files of the module create or change.
+    #[getter]
+    fn records(&self, python: Python<'_>) -> PyResult<Vec<RecordDefinition>> {
+        python.detach(|| Ok(record_definitions(&self.get()?.records())))
     }
 
     fn __repr__(&self) -> String {

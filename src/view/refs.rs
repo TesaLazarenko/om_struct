@@ -17,8 +17,8 @@ use crate::snapshot::{Definition, DefinitionRef, MemberDefinitionRef, ModuleRef}
 /// A model as the view sees it.
 #[derive(Clone, Copy)]
 pub struct ModelRef<'v> {
-    view: &'v ViewData,
-    model: &'v Model,
+    pub(super) view: &'v ViewData,
+    pub(super) model: &'v Model,
 }
 
 /// The parent model that gives a field through `_inherits`.

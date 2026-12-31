@@ -1,0 +1,20 @@
+<odoo>
+    <record id="access_order_stock" model="ir.model.access">
+        <field name="name">order stock</field>
+        <field name="model_id" ref="model_sale_order"/>
+        <field name="group_id" ref="group_stock"/>
+        <field name="perm_read" eval="1"/>
+        <field name="perm_write" eval="0"/>
+        <field name="perm_create" eval="obj().env.company.has_stock"/>
+        <field name="perm_unlink" eval="0"/>
+    </record>
+    <record id="sale.rule_order_all" model="ir.rule">
+        <field name="domain_force">[('name', '!=', False)]</field>
+    </record>
+    <record id="access_letter" model="ir.model.access">
+        <field name="name">letter</field>
+        <field name="model_id" ref="model_stock_letter"/>
+        <field name="group_id" ref="group_stock"/>
+        <field name="perm_read" eval="1"/>
+    </record>
+</odoo>

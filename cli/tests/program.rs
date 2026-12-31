@@ -272,6 +272,8 @@ fn wrong_usage_has_its_own_code() {
         assert!(output.text.starts_with("error: "), "{}", output.text);
         assert!(output.text.contains(expected), "{words}: {}", output.text);
     }
+    let empty = ["find".to_owned(), String::new()];
+    assert_eq!(run(&empty, &shop().path(""), None).code, 2);
     assert!(answer(&shop(), "").starts_with("om-struct: what Odoo models consist of"));
 }
 
@@ -453,6 +455,7 @@ class Thing(models.Model):
     assert_eq!(
         found,
         [
+            "thing: no grants, only the superuser can use it; add them to security/ir.model.access.csv",
             "_order: thing has no sequence",
             "_rec_name: thing has no title"
         ]
@@ -529,14 +532,25 @@ class Helper:
         pass
 ";
 
+#[cfg(test)]
+fn visits() -> Sources {
+    const RIGHTS: &str = "id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n\
+        access_visit,visit,model_visit,base.group_user,1,1,1,1\n";
+    let manifest = "{'depends': ['sale'], 'data': ['security/ir.model.access.csv']}";
+    shop()
+        .module("mine", &["sale"], VISITS)
+        .manifest("mine", manifest)
+        .file("addons/mine/security/ir.model.access.csv", RIGHTS)
+}
+
 #[test]
 fn check_lists_names_that_nothing_has_when_the_model_is_not_evident() {
-    let sources = shop().module("mine", &["sale"], VISITS);
+    let sources = visits();
     let output = ask(&sources, "check mine");
     assert_eq!(output.code, 0, "{}", output.text);
     let text = output.text;
     assert!(
-        text.starts_with("mine: 0 problems in 3 fields and methods, 3 names to check by hand\n"),
+        text.starts_with("mine: 0 problems in 3 fields and methods and 1 access record, 3 names to check by hand\n"),
         "{text}"
     );
     for line in [
@@ -551,7 +565,7 @@ fn check_lists_names_that_nothing_has_when_the_model_is_not_evident() {
 
 #[test]
 fn check_lists_the_other_unchecked_names_on_request() {
-    let sources = shop().module("mine", &["sale"], VISITS);
+    let sources = visits();
     let short = answer(&sources, "check mine");
     assert!(
         short.contains("om-struct check mine --unchecked"),

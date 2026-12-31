@@ -1,12 +1,13 @@
 // Copyright 2026 Taras Shabaranskyi
 // SPDX-License-Identifier: Apache-2.0
 
-//! `om-struct find`: models, fields and methods by a part of the name.
+//! `om-struct find`: models, fields, methods and groups by a part of the name.
 
 use std::fmt::Write as _;
 
 use om_struct::{MemberContent, MemberRef};
 
+use crate::access::lines::{group_place, quoted_name};
 use crate::arguments::Request;
 use crate::listing::{field_line, is_from, is_of, lines_of, method_line, written_for};
 use crate::perspective::Perspective;
@@ -49,7 +50,16 @@ pub(crate) fn answer(seen: &Perspective<'_>, request: &Request) -> String {
             }
         }
     }
-    let found = [models, fields, methods, attributes].concat();
+    let mut groups = Vec::new();
+    for group in seen.view.groups() {
+        let (xmlid, name) = (group.xmlid(), quoted_name(&group));
+        if (matches(xmlid) || matches(&group.full_name()))
+            && let Some(place) = group_place(seen, &group, from)
+        {
+            groups.push(format!("{xmlid}  group  {name}  {place}"));
+        }
+    }
+    let found = [models, fields, methods, attributes, groups].concat();
     if found.is_empty() {
         return format!("nothing has {asked} in its name, {}\n", seen.title());
     }

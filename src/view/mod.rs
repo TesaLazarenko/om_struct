@@ -3,6 +3,7 @@
 
 //! Models as one set of modules sees them.
 
+mod access;
 mod arguments;
 mod assemble;
 mod fingerprint;
@@ -13,8 +14,15 @@ mod spread_gaps;
 
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
+pub(crate) use self::access::AccessMemory;
+pub use self::access::{
+    AccessCondition, AccessRecord, AccessRef, AccessRole, Decision, Denial, GroupField, GroupLink,
+    GroupRef, GroupSwitch, Operation, Outcome, ParentDecision, RecordFilter, RecordName,
+    Visibility,
+};
+use self::access::{AccessData, NamingPlaces, SwitchingFunction};
 use self::assemble::assemble;
 pub use self::refs::{
     AttributeRef, Delegation, FieldRef, Linearization, MemberRef, MethodRef, ModelRef,
@@ -39,6 +47,14 @@ pub(crate) struct ViewData {
     registry: Registry,
     /// Broken files with the names that they mention.
     broken: Vec<(BTreeSet<Name>, Gap)>,
+    /// Groups and access rights, found when something asks for them first.
+    access: OnceLock<AccessData>,
+    /// All gaps of access, the same way.
+    access_gaps: OnceLock<Vec<Gap>>,
+    /// The places that name groups, the same way.
+    naming: OnceLock<NamingPlaces>,
+    /// Functions that write links between groups or `active`, the same way.
+    switching: OnceLock<Vec<SwitchingFunction>>,
 }
 
 #[derive(Debug, Default)]
@@ -128,6 +144,10 @@ impl View {
                 registry,
                 broken,
                 snapshot,
+                access: OnceLock::new(),
+                access_gaps: OnceLock::new(),
+                naming: OnceLock::new(),
+                switching: OnceLock::new(),
             }),
         }
     }
@@ -142,18 +162,10 @@ impl View {
     /// [`ModelRef::declared_by`].
     #[must_use]
     pub fn model(&self, name: &str) -> Lookup<ModelRef<'_>> {
-        let registry = &self.data.registry;
         if let Some(model) = self.data.model(name) {
             return Lookup::Found(ModelRef::new(&self.data, model));
         }
-        let mut gaps = [&registry.everywhere[..], &registry.unnamed].concat();
-        let mentions = self
-            .data
-            .broken
-            .iter()
-            .filter(|(names, _)| names.contains(name));
-        gaps.extend(mentions.map(|(_, gap)| gap.clone()));
-        gaps.extend(database_gap(name));
+        let gaps = self.data.unknown_model_gaps(name);
         if gaps.is_empty() {
             Lookup::Absent
         } else {
@@ -200,6 +212,25 @@ impl View {
 impl ViewData {
     fn model(&self, name: &str) -> Option<&Model> {
         self.registry.model(name)
+    }
+
+    /// Why a model that is not found may still exist. The name may be an external id.
+    fn unknown_model_gaps(&self, name: &str) -> Vec<Gap> {
+        let Registry {
+            everywhere,
+            unnamed,
+            ..
+        } = &self.registry;
+        let mut gaps = [&everywhere[..], unnamed].concat();
+        let id = name.split_once(".model_").map(|(_, id)| id);
+        let is_named = |names: &BTreeSet<Name>| {
+            let is_id = |name: &Name| Some(&*name.replace('.', "_")) == id;
+            names.contains(name) || (id.is_some() && names.iter().any(is_id))
+        };
+        let mentions = self.broken.iter().filter(|(names, _)| is_named(names));
+        gaps.extend(mentions.map(|(_, gap)| gap.clone()));
+        gaps.extend(database_gap(id.unwrap_or(name)));
+        gaps
     }
 }
 

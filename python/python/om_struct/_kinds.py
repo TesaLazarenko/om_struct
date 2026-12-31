@@ -40,3 +40,23 @@ class ParameterKind(Enum):
     VAR_POSITIONAL = "variadic positional"
     KEYWORD_ONLY = "keyword only"
     VAR_KEYWORD = "variadic keyword"
+
+
+class Operation(Enum):
+    """What can be done with records."""
+
+    READ = "read"
+    WRITE = "write"
+    CREATE = "create"
+    UNLINK = "unlink"
+
+
+class AccessRole(Enum):
+    """What an access record does."""
+
+    GRANT = "grant"
+    """Allows operations: `ir.model.access` and `ir.access` with a group."""
+    GROUP_RULE = "group rule"
+    """Narrows records for its groups: `ir.rule` with groups."""
+    GLOBAL_RULE = "global rule"
+    """Narrows records for everyone: `ir.rule` and `ir.access` without a group."""

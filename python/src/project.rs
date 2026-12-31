@@ -77,6 +77,15 @@ impl Project {
         result.map_err(|error| to_exception(&error))
     }
 
+    /// Changes when a file of data of the module or of its dependencies does.
+    fn data_fingerprint(&self, python: Python<'_>, module: &str) -> PyResult<u64> {
+        let result = python.detach(|| {
+            let project = self.lock().clone();
+            project.data_fingerprint(module)
+        });
+        result.map_err(|error| to_exception(&error))
+    }
+
     fn __repr__(&self, python: Python<'_>) -> String {
         format!("<Project of Odoo {}>", self.version(python))
     }
@@ -106,7 +115,7 @@ impl Snapshot {
         View(python.detach(|| self.0.view_all()))
     }
 
-    /// Whether a Python file that the snapshot read is another one now.
+    /// Whether a file that the snapshot read, or looked for in vain, is another one now.
     fn has_changed_files(&self, python: Python<'_>) -> bool {
         python.detach(|| self.0.has_changed_files())
     }
@@ -141,6 +150,11 @@ impl Snapshot {
     #[getter]
     fn problems(&self) -> Vec<Problem> {
         problems(self.0.problems())
+    }
+
+    /// What is wrong with the files of data.
+    fn data_problems(&self, python: Python<'_>) -> Vec<Problem> {
+        problems(python.detach(|| self.0.data_problems()))
     }
 
     fn __repr__(&self) -> String {

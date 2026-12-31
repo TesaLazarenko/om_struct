@@ -82,6 +82,55 @@ pub enum Gap {
         /// The name.
         name: Name,
     },
+    /// Code gives a field of a group or an access record its value, or a field of a model its
+    /// `groups`.
+    ComputedRecord {
+        /// The external id, or `model.field`.
+        record: Name,
+        /// The field of the record.
+        field: Name,
+        /// The file.
+        path: PathBuf,
+        /// The line.
+        line: u32,
+    },
+    /// A model overrides a method that decides about access.
+    AccessInCode {
+        /// The dotted name of the class.
+        class: Name,
+        /// The method.
+        method: Name,
+    },
+    /// An install hook or a file of data runs code that changes groups or access records, or a file
+    /// deletes them.
+    RecordsChangedByCode {
+        /// The file.
+        path: PathBuf,
+        /// The line of the function or the tag.
+        line: u32,
+    },
+    /// A file of data names a record that the view does not have.
+    MissingRecord {
+        /// The external id of the record that names it.
+        record: Name,
+        /// The external id that is not found.
+        missing: Name,
+        /// The file.
+        path: PathBuf,
+        /// The line.
+        line: u32,
+    },
+    /// A file of data changes a record of another module that the view does not have.
+    ChangeOfMissingRecord {
+        /// The module that changes it.
+        module: Name,
+        /// The external id that is not found.
+        missing: Name,
+        /// The file.
+        path: PathBuf,
+        /// The line.
+        line: u32,
+    },
 }
 
 impl fmt::Display for Gap {
@@ -134,80 +183,219 @@ impl fmt::Display for Gap {
             Self::DatabaseName { name } => {
                 write!(formatter, "{name} may be created in the database")
             }
+            Self::ComputedRecord {
+                record,
+                field,
+                path,
+                line,
+            } => {
+                let path = path.display();
+                write!(
+                    formatter,
+                    "{path}:{line}: code computes {field} of {record}"
+                )
+            }
+            Self::AccessInCode { class, method } => {
+                write!(formatter, "{class}.{method} decides access in code")
+            }
+            Self::RecordsChangedByCode { path, line } => {
+                write!(
+                    formatter,
+                    "{}:{line}: code changes groups or access records",
+                    path.display()
+                )
+            }
+            Self::MissingRecord {
+                record,
+                missing,
+                path,
+                line,
+            } => {
+                write!(
+                    formatter,
+                    "{}:{line}: {record} refers to {missing}, which no visible module has",
+                    path.display()
+                )
+            }
+            Self::ChangeOfMissingRecord {
+                module,
+                missing,
+                path,
+                line,
+            } => {
+                write!(
+                    formatter,
+                    "{}:{line}: {module} changes {missing}, which no visible module has",
+                    path.display()
+                )
+            }
+        }
+    }
+}
+
+/// What each kind of gap knows.
+#[derive(Default)]
+struct Parts<'g> {
+    kind: &'static str,
+    module: Option<&'g str>,
+    path: Option<&'g Path>,
+    line: Option<u32>,
+    record: Option<&'g str>,
+    field: Option<&'g str>,
+    missing: Option<&'g str>,
+    class: Option<&'g str>,
+    method: Option<&'g str>,
+}
+
+impl Parts<'_> {
+    fn of(kind: &'static str) -> Self {
+        Self {
+            kind,
+            ..Self::default()
         }
     }
 }
 
 impl Gap {
+    fn parts(&self) -> Parts<'_> {
+        match self {
+            Self::UnavailableModule { module, .. } => Parts {
+                module: Some(module),
+                ..Parts::of("UnavailableModule")
+            },
+            Self::UnreadableFile { path, line, .. } => Parts {
+                path: Some(path),
+                line: Some(*line),
+                ..Parts::of("UnreadableFile")
+            },
+            Self::DynamicModel { class } => Parts {
+                class: Some(class),
+                ..Parts::of("DynamicModel")
+            },
+            Self::UnresolvedBase { class, .. } => Parts {
+                class: Some(class),
+                ..Parts::of("UnresolvedBase")
+            },
+            Self::RuntimeMembers { class } => Parts {
+                class: Some(class),
+                ..Parts::of("RuntimeMembers")
+            },
+            Self::ComputedMember { class, .. } => Parts {
+                class: Some(class),
+                ..Parts::of("ComputedMember")
+            },
+            Self::PatchedRegistry { module, path } => Parts {
+                module: Some(module),
+                path: Some(path),
+                ..Parts::of("PatchedRegistry")
+            },
+            Self::MissingParent { .. } => Parts::of("MissingParent"),
+            Self::InheritanceConflict { .. } => Parts::of("InheritanceConflict"),
+            Self::AbstractModelField { field } => Parts {
+                field: Some(field),
+                ..Parts::of("AbstractModelField")
+            },
+            Self::DatabaseName { .. } => Parts::of("DatabaseName"),
+            Self::ComputedRecord {
+                record,
+                field,
+                path,
+                line,
+            } => Parts {
+                record: Some(record),
+                field: Some(field),
+                path: Some(path),
+                line: Some(*line),
+                ..Parts::of("ComputedRecord")
+            },
+            Self::AccessInCode { class, method } => Parts {
+                class: Some(class),
+                method: Some(method),
+                ..Parts::of("AccessInCode")
+            },
+            Self::RecordsChangedByCode { path, line } => Parts {
+                path: Some(path),
+                line: Some(*line),
+                ..Parts::of("RecordsChangedByCode")
+            },
+            Self::MissingRecord {
+                record,
+                missing,
+                path,
+                line,
+            } => Parts {
+                record: Some(record),
+                missing: Some(missing),
+                path: Some(path),
+                line: Some(*line),
+                ..Parts::of("MissingRecord")
+            },
+            Self::ChangeOfMissingRecord {
+                module,
+                missing,
+                path,
+                line,
+            } => Parts {
+                module: Some(module),
+                missing: Some(missing),
+                path: Some(path),
+                line: Some(*line),
+                ..Parts::of("ChangeOfMissingRecord")
+            },
+        }
+    }
+
     /// The name of the kind: `MissingParent`.
     #[must_use]
     pub fn kind(&self) -> &'static str {
-        match self {
-            Self::UnavailableModule { .. } => "UnavailableModule",
-            Self::UnreadableFile { .. } => "UnreadableFile",
-            Self::DynamicModel { .. } => "DynamicModel",
-            Self::UnresolvedBase { .. } => "UnresolvedBase",
-            Self::RuntimeMembers { .. } => "RuntimeMembers",
-            Self::ComputedMember { .. } => "ComputedMember",
-            Self::PatchedRegistry { .. } => "PatchedRegistry",
-            Self::MissingParent { .. } => "MissingParent",
-            Self::InheritanceConflict { .. } => "InheritanceConflict",
-            Self::AbstractModelField { .. } => "AbstractModelField",
-            Self::DatabaseName { .. } => "DatabaseName",
-        }
+        self.parts().kind
     }
 
     /// The module at fault.
     #[must_use]
     pub fn module(&self) -> Option<&str> {
-        match self {
-            Self::UnavailableModule { module, .. } | Self::PatchedRegistry { module, .. } => {
-                Some(module)
-            }
-            Self::UnreadableFile { .. }
-            | Self::DynamicModel { .. }
-            | Self::UnresolvedBase { .. }
-            | Self::RuntimeMembers { .. }
-            | Self::ComputedMember { .. }
-            | Self::MissingParent { .. }
-            | Self::InheritanceConflict { .. }
-            | Self::AbstractModelField { .. }
-            | Self::DatabaseName { .. } => None,
-        }
+        self.parts().module
     }
 
     /// The file at fault.
     #[must_use]
     pub fn path(&self) -> Option<&Path> {
-        match self {
-            Self::UnreadableFile { path, .. } | Self::PatchedRegistry { path, .. } => Some(path),
-            Self::UnavailableModule { .. }
-            | Self::DynamicModel { .. }
-            | Self::UnresolvedBase { .. }
-            | Self::RuntimeMembers { .. }
-            | Self::ComputedMember { .. }
-            | Self::MissingParent { .. }
-            | Self::InheritanceConflict { .. }
-            | Self::AbstractModelField { .. }
-            | Self::DatabaseName { .. } => None,
-        }
+        self.parts().path
     }
 
     /// The line at fault, counted from 1.
     #[must_use]
     pub fn line(&self) -> Option<u32> {
-        match self {
-            Self::UnreadableFile { line, .. } => Some(*line),
-            Self::UnavailableModule { .. }
-            | Self::PatchedRegistry { .. }
-            | Self::DynamicModel { .. }
-            | Self::UnresolvedBase { .. }
-            | Self::RuntimeMembers { .. }
-            | Self::ComputedMember { .. }
-            | Self::MissingParent { .. }
-            | Self::InheritanceConflict { .. }
-            | Self::AbstractModelField { .. }
-            | Self::DatabaseName { .. } => None,
-        }
+        self.parts().line
+    }
+
+    /// The group or the access record at fault by its external id.
+    #[must_use]
+    pub fn record(&self) -> Option<&str> {
+        self.parts().record
+    }
+
+    /// The field that code computes.
+    #[must_use]
+    pub fn field(&self) -> Option<&str> {
+        self.parts().field
+    }
+
+    /// The external id that is not found.
+    #[must_use]
+    pub fn missing(&self) -> Option<&str> {
+        self.parts().missing
+    }
+
+    /// The dotted name of the class at fault.
+    #[must_use]
+    pub fn class(&self) -> Option<&str> {
+        self.parts().class
+    }
+
+    /// The method that decides about access.
+    #[must_use]
+    pub fn method(&self) -> Option<&str> {
+        self.parts().method
     }
 }

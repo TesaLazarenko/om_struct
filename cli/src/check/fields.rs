@@ -47,6 +47,14 @@ impl<'v> Check<'v> {
                 self.missing_inverse(subject, member.name(), inverse),
             );
         }
+        if let Some(Value::Str(groups)) = argument("groups") {
+            for group in groups.split(',') {
+                let group = group.trim().trim_start_matches('!');
+                if !matches!(group, "" | ".") {
+                    report("groups", self.missing_group(group));
+                }
+            }
+        }
         if may_have_more(&subject.model) {
             return;
         }

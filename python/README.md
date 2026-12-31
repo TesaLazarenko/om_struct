@@ -3,8 +3,8 @@
 **Українська** | [English](README.en.md)
 
 Пакет відповідає, які поля й методи має модель Odoo з погляду вибраного модуля, з якими аргументами, хто їх додав або
-перевизначив і де це написано. Odoo не запускається, база даних не потрібна. Що це за бібліотека й що вона підтримує,
-описано в [головному README](../README.md).
+перевизначив, хто має доступ до моделі та її записів і де це написано. Odoo не запускається, база даних не потрібна. Що
+це за бібліотека й що вона підтримує, описано в [головному README](../README.md).
 
 Якщо потрібна відповідь у терміналі, а не у своєму коді, візьміть [програму `om-struct`](../cli/README.md): вона
 відповідає на ті самі питання однією командою.
@@ -86,21 +86,27 @@ if order is not None:
 
 ```text
 Project → Snapshot → View → Model → Field, Method, Attribute
-                                      └ definitions → MemberDefinition → owner (Definition), extent, content
+                       │      │       └ definitions → MemberDefinition → owner (Definition), extent, content
+                       │      └ decision → Decision → grants, group_rules, restrictions (AccessRecord)
+                       └ groups → Group → access (AccessRecord), implied, fields
 ```
 
 | Об'єкт | Що це | Головне в ньому |
 |---|---|---|
 | `Project` | де лежать сорці | `snapshot()`, `refresh()`, `fingerprint(модуль)`, `version` |
 | `Snapshot` | знімок: усі модулі в одну мить | `view(модуль)`, `view_all()`, `modules`, `module_of(шлях)`, `definition_of(назва)`, `problems`, `has_changed_files()` |
-| `View` | погляд: що бачить один модуль | `model(назва)`, `lookup(назва)`, `models`, `modules`, `gaps`, `fingerprint()` |
-| `Module` | модуль | `name`, `path`, `depends`, `auto_install`, `definitions`, `unavailability` |
-| `Model` | модель, якою її бачить погляд | `field(назва)`, `method(назва)`, `member(назва)`, `lookup(назва)`, `lookup_field(назва)`, `lookup_method(назва)`, `fields`, `methods`, `linearization`, `declared_by`, `kind`, `inherits`, `gaps` |
-| `Field` | поле після злиття всіх визначень | `kind`, `comodel`, `argument(назва)`, `arguments`, `definitions`, `delegation`, `related_field` |
+| `View` | погляд: що бачить один модуль | `model(назва)`, `lookup(назва)`, `models`, `modules`, `gaps`, `fingerprint()`, `group(назва)`, `groups`, `access_records` |
+| `Module` | модуль | `name`, `path`, `depends`, `auto_install`, `definitions`, `unavailability`, `records`, `group_uses()` |
+| `Model` | модель, якою її бачить погляд | `field(назва)`, `method(назва)`, `member(назва)`, `lookup(назва)`, `lookup_field(назва)`, `lookup_method(назва)`, `fields`, `methods`, `linearization`, `declared_by`, `kind`, `inherits`, `gaps`, `access`, `decision(операція, групи)` |
+| `Field` | поле після злиття всіх визначень | `kind`, `comodel`, `argument(назва)`, `arguments`, `definitions`, `delegation`, `related_field`, `visibility`, `is_visible_to(групи)`, `groups_in_views()` |
 | `Method` | метод з усіма перевизначеннями | `signature`, `binding`, `definitions` |
 | `Attribute` | атрибут, який не є ні полем, ні методом | `name`, `definitions` |
 | `Definition` | один `class` у файлі | `qualified_name`, `module`, `model`, `inherit`, `members`, `location`, `extent` |
 | `MemberDefinition` | одне визначення поля чи методу | `owner`, `location`, `extent`, `content`, `is_implicit`, `is_computed` |
+| `Group` | група користувачів | `xmlid`, `full_name`, `implied`, `all_implied`, `all_implied_by`, `access`, `fields`, `uses()`, `switches()` |
+| `AccessRecord` | дозвіл, правило або обмеження | `role`, `model`, `groups`, `operations`, `domain`, `filter`, `is_active`, `definitions` |
+| `Decision` | що дозволено користувачеві з цими групами | `allowed`, `filter`, `grants`, `group_rules`, `restrictions`, `granted_to()`, `needs()`, `denial`, `gaps` |
+| `RecordDefinition` | один запис у файлі даних | `model`, `xmlid`, `fields`, `extent` |
 | `Signature` | параметри методу | `parameters` (`name`, `kind`, `default`, `annotation`), `returns` |
 
 `location` — місце назви, а `extent` — усе визначення з декораторами: `path`, `start_line`, `end_line` і `text()`. Пакет
@@ -184,6 +190,38 @@ def what_is_missing(model: Model, name: str) -> str | None:
 
 Повний пробний плагін mypy лежить у [tests/mypy_plugin.py](tests/mypy_plugin.py).
 
+### Дізнатися, що дозволено групі
+
+Для `explain(order, "write", ["sales_team.group_sale_salesman"])` це буде дозвіл, правила й обмеження з їхніми доменами
+та рядками у файлах, а для `"unlink"` назва групи, яка може видаляти:
+
+```python
+from om_struct import Model
+
+
+def explain(model: Model, operation: str, groups: list[str]) -> str:
+    """Записи, які відкривають операцію, або групи, які її мають."""
+    decision = model.decision(operation, groups)
+    if decision.allowed is False:
+        openers = ", ".join(group.xmlid for group in decision.granted_to()) or "nobody"
+        return f"{operation} on {model.name} is granted to {openers}"
+    records = [*decision.grants, *decision.group_rules, *decision.restrictions]
+    return "\n".join(
+        f"{record.role.value} {record.xmlid} {record.domain} {record.definitions[0].location}"
+        for record in records
+    )
+```
+
+Операція це `"read"`, `"write"`, `"create"` або `"unlink"`. Групи називають зовнішніми id; включені в них додаються
+самі. Чи бачить група поле, каже `field.is_visible_to([…])`.
+
+- **`allowed` каже про модель, `filter` про записи.** `filter.kind` дорівнює `"all"`, коли видно все, і `"nothing"`,
+  коли жоден запис не проходить. Інакше це домени, з'єднані через `"and"`, `"or"` і `"parent"` (перехід до батька з
+  `_inherits`). Домен лежить у `filter.record.domain` як текст.
+- **`base.group_user` сама не додається.** Кожен користувач Odoo має її, `base.group_portal` або `base.group_public`.
+  Якщо ваша група її не включає, назвіть обидві.
+- **`gaps` називають місця, де втручається код:** перевизначений `_check_access`, обчислений домен, хук установлення.
+
 ## Перш ніж показати помилку
 
 **Спершу подивіться `snapshot.problems`.** Биті файли, маніфести, які не читаються, і каталоги без модулів потрапляють
@@ -216,16 +254,22 @@ def what_is_missing(model: Model, name: str) -> str | None:
 | `UnreadableManifestError` | маніфест модуля, який отримав `view`, не читається |
 | `ChangedFileError` | файл змінили після знімка: візьміть новий знімок |
 | `UnreadableFileError` | файл більше не читається |
+| `UnknownGroupError` | `decision` чи `is_visible_to` отримали групу, якої погляд не має |
+| `ExclusiveGroupsError` | названі групи виключають одна одну, наприклад `base.group_user` і `base.group_portal` |
 
 ## Для інструментів, які запускаються часто
 
-- `project.fingerprint(модуль)`, відбиток модуля, дивиться лише на назви, розміри й час зміни файлів. Якщо від минулого запуску він той
-  самий, нічого читати не треба.
+- `project.fingerprint(модуль)`, відбиток модуля, дивиться лише на назви, розміри й час зміни файлів. Якщо від минулого
+  запуску він той самий, нічого читати не треба.
 - Якщо змінився, порівняйте `view.fingerprint()`: він інший лише тоді, коли змінилася структура, а не коментар чи тіло
   методу.
-- Обидва змінюються з версією пакета, бо інакшими можуть стати й відповіді.
+- Для прав є своя пара: `project.data_fingerprint(модуль)` дивиться на файли даних, `view.access_fingerprint()` на
+  групи, записи доступу й групи полів. Тримайте їх разом із двома першими: самі поля й методи приходять з Python.
+- Права читаються, коли про них уперше спитали, і відповідають файлам на цю мить. Їхні помилки дає
+  `snapshot.data_problems()`.
+- Відбитки змінюються з версією пакета, бо інакшими можуть стати й відповіді.
 - У довгому процесі викликайте `project.refresh()` і беріть новий знімок; незмінені файли вдруге не розбираються, а
   після правки вмісту виконуються заново лише файли, яких вона торкається.
-- Жоден відбиток не помічає файла, який змінили без зміни розміру й часу, а `project.fingerprint` не дивиться на модулі,
-  які імпортовано, але не вказано в `depends`.
+- Жоден відбиток файлів не помічає файла, який змінили без зміни розміру й часу, а `project.fingerprint` не дивиться на
+  модулі, які імпортовано, але не вказано в `depends`.
 - Якщо процес робить `fork`, то це має статися до запуску потоків, які користуються проєктом.

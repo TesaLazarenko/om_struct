@@ -58,6 +58,18 @@ pub enum Error {
         /// The reason given by the system.
         message: String,
     },
+    /// No visible module has a group with this external id.
+    UnknownGroup {
+        /// The external id that was asked for.
+        group: Name,
+    },
+    /// Both groups are named or implied, but a user can have only one of them.
+    ExclusiveGroups {
+        /// One of the groups.
+        first: Name,
+        /// The other one.
+        second: Name,
+    },
 }
 
 impl fmt::Display for Error {
@@ -100,6 +112,18 @@ impl fmt::Display for Error {
                     formatter,
                     "{} was changed or removed after it was read, take a new snapshot",
                     path.display()
+                )
+            }
+            Self::UnknownGroup { group } => {
+                write!(
+                    formatter,
+                    "group {group} is not found in the modules of the view"
+                )
+            }
+            Self::ExclusiveGroups { first, second } => {
+                write!(
+                    formatter,
+                    "{first} and {second} exclude each other, no user has both"
                 )
             }
         }

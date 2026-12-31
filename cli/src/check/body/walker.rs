@@ -493,7 +493,7 @@ pub(super) fn ordered_fields(order: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Names of every Python object, and those that a recordset keeps outside of its classes.
-fn is_of_python(name: &str) -> bool {
+pub(super) fn is_of_python(name: &str) -> bool {
     let is_special = name.starts_with("__") && name.ends_with("__");
     is_special || matches!(name, "env" | "pool" | "_ids" | "_prefetch_ids" | "_fields")
 }

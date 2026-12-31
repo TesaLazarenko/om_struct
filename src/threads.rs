@@ -11,11 +11,40 @@ use std::thread;
 /// More threads that parse files wait for memory rather than work.
 const MAX_PARSERS: usize = 8;
 
+/// The usual stack of a main thread, so that deeply nested code fits into every thread.
+const STACK_SIZE: usize = 8 << 20;
+
+/// The helpers that work now in the whole process.
+static BUSY: AtomicUsize = AtomicUsize::new(0);
+
+/// The right to run one more thread, until it is dropped.
+struct Permit;
+
+impl Permit {
+    /// No more than `wanted`, and with those of others no more than there are processors: work that
+    /// is started inside of other work takes only what is free.
+    fn take(wanted: usize) -> Vec<Self> {
+        let limit = thread_count() - 1;
+        let free = |busy: usize| wanted.min(limit.saturating_sub(busy));
+        let taken = BUSY.try_update(Ordering::Relaxed, Ordering::Relaxed, |busy| {
+            Some(busy + free(busy))
+        });
+        let count = taken.map_or(0, free);
+        std::iter::repeat_with(|| Self).take(count).collect()
+    }
+}
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        BUSY.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// The results of `act` for all items, in the order of the items. Every thread takes the next
 /// item when it is free; very short work is better given in chunks.
-pub(crate) fn map<T: Sync, R: Send>(items: &[T], act: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let helpers = thread_count().min(items.len()).saturating_sub(1);
-    if helpers == 0 {
+pub fn map<T: Sync, R: Send>(items: &[T], act: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let permits = Permit::take(items.len().saturating_sub(1));
+    if permits.is_empty() {
         return items.iter().map(act).collect();
     }
     let next = AtomicUsize::new(0);
@@ -26,8 +55,16 @@ pub(crate) fn map<T: Sync, R: Send>(items: &[T], act: impl Fn(&T) -> R + Sync) -
     let run = || std::iter::from_fn(take).collect::<Vec<_>>();
     let mut done = thread::scope(|scope| {
         // Whatever a thread that cannot start would do is left to the others.
-        let started: Vec<_> = (0..helpers)
-            .filter_map(|_| thread::Builder::new().spawn_scoped(scope, run).ok())
+        let started: Vec<_> = permits
+            .into_iter()
+            .filter_map(|permit| {
+                let helper = thread::Builder::new().stack_size(STACK_SIZE);
+                let work = move || {
+                    let _permit = permit;
+                    run()
+                };
+                helper.spawn_scoped(scope, work).ok()
+            })
             .collect();
         let mut done = run();
         for helper in started {
@@ -61,12 +98,33 @@ mod tests {
         for count in [0, 1, 2, 64] {
             let items: Vec<usize> = (0..count).collect();
             let doubled: Vec<_> = items.iter().map(|item| item * 2).collect();
-            // Work that takes a while, so that every thread gets a part of the items.
+            // The first items take the longest, so they are done after later ones.
             let double = |item: &usize| {
-                thread::sleep(Duration::from_millis(1));
+                thread::sleep(Duration::from_millis(5_u64.saturating_sub(*item as u64)));
                 item * 2
             };
             assert_eq!(map(&items, double), doubled);
         }
+    }
+
+    #[test]
+    fn work_inside_of_other_work_takes_only_free_processors() {
+        let most = AtomicUsize::new(0);
+        let inner = |_: &usize| {
+            most.fetch_max(BUSY.load(Ordering::Relaxed), Ordering::Relaxed);
+            thread::sleep(Duration::from_millis(1));
+        };
+        let items: Vec<usize> = (0..32).collect();
+        let done = map(&items, |_| map(&items, inner).len());
+        assert_eq!(done, vec![items.len(); items.len()]);
+        assert!(most.into_inner() < thread_count());
+    }
+
+    #[test]
+    #[should_panic(expected = "of an item")]
+    fn a_panic_in_a_thread_is_not_lost() {
+        map(&[1, 2, 3, 4], |item| {
+            assert!(*item != 3, "of an item");
+        });
     }
 }

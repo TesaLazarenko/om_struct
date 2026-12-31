@@ -27,8 +27,10 @@ description = "Static structure of Odoo models: inheritance, fields and methods 
 exclude = ["/.*", "/CLAUDE.md", "/cli", "/clippy.toml", "/docs", "/python", "/rustfmt.toml", "/tests"]
 
 [dependencies]
+csv-core = "0.1.13"
 hashbrown = { version = "0.17.2", default-features = false }
 memchr = "2.8"
+roxmltree = "0.21.3"
 ruff_python_ast.workspace = true
 ruff_python_parser.workspace = true
 ruff_text_size.workspace = true

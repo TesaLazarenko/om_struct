@@ -93,3 +93,7 @@ impl Argument {
         format!("<Argument {name}{}>", self.0.value)
     }
 }
+
+pub(crate) fn texts(names: &[Name]) -> Vec<&str> {
+    names.iter().map(|name| &**name).collect()
+}

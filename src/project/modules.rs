@@ -23,6 +23,14 @@ pub(crate) struct Module {
     pub(crate) unavailable: Option<Unavailability>,
 }
 
+impl Module {
+    /// The files that the manifest names in `data`, in the order of loading.
+    pub(crate) fn data_files(&self) -> impl Iterator<Item = Arc<Path>> {
+        let files = self.manifest.data.iter();
+        files.map(|file| self.path.join(&**file).into())
+    }
+}
+
 /// Why Odoo does not load a module.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]

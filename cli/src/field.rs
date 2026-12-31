@@ -141,33 +141,63 @@ fn one(
     path: &str,
     request: &Request,
 ) -> Result<String, Mistake> {
-    let mut text = String::new();
+    let heading = |model: &ModelRef<'_>, field: &FieldRef<'_>| {
+        format!("{}.{}  {}\n", model.name(), field.name(), kind(field))
+    };
+    let model = seen.view.model(model.name()).found().unwrap_or(model);
+    match follow(seen, model, path, heading) {
+        Ok(end) => Ok(end.passed + &describe(seen, &end.field, request)?),
+        Err(answer) => Ok(answer),
+    }
+}
+
+/// The end of a path over relations.
+pub(crate) struct End<'v> {
+    /// A line for every step before the last one.
+    pub(crate) passed: String,
+    /// The model of the last step.
+    pub(crate) model: ModelRef<'v>,
+    pub(crate) field: FieldRef<'v>,
+}
+
+/// Follows a path such as `partner_id.email`, or answers which step is wrong.
+pub(crate) fn follow<'v>(
+    seen: &'v Perspective<'_>,
+    mut model: ModelRef<'v>,
+    path: &str,
+    heading: impl Fn(&ModelRef<'_>, &FieldRef<'_>) -> String,
+) -> Result<End<'v>, String> {
+    let mut passed = String::new();
     let mut names: Vec<&str> = path.split('.').collect();
     let last = names.pop().unwrap_or_default();
-    let mut model = seen.view.model(model.name()).found().unwrap_or(model);
     for name in names {
         let field = match walk(&seen.view, model, name) {
             Walk::Field(steps) => steps.into_iter().next(),
             _ => None,
         };
         let Some(field) = field else {
-            return Ok(text + &absent(seen, &model, name));
+            return Err(passed + &absent(seen, &model, name));
         };
-        let _ = writeln!(text, "{}.{name}  {}", model.name(), kind(&field));
+        passed += &heading(&model, &field);
         model = match (comodel(&seen.view, &field), field.comodel()) {
             (Some(next), _) => next,
             (None, Some(Value::Str(next))) if is_relational(field.kind()) => {
-                return Ok(text + &seen.model(&next).err().unwrap_or_default());
+                return Err(passed + &seen.model(&next).err().unwrap_or_default());
             }
             _ => {
-                let _ = writeln!(text, "{name} leads to no model that the sources name");
-                return Ok(text);
+                return Err(format!(
+                    "{passed}{name} leads to no model that the sources name\n"
+                ));
             }
         };
     }
     match model.field(last) {
-        Lookup::Found(field) => Ok(text + &describe(seen, &field, request)?),
-        _ => Ok(text + &absent(seen, &model, last)),
+        Lookup::Found(field) => Ok(End {
+            passed,
+            model,
+            field,
+        }),
+        _ => Err(passed + &absent(seen, &model, last)),
     }
 }
 

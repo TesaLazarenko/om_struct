@@ -6,9 +6,9 @@
 use std::fmt;
 use std::path::Path;
 
-use super::Snapshot;
 use super::class::ClassHandle;
 use super::extent::Extent;
+use super::{GroupUse, Snapshot};
 use crate::member::Member;
 use crate::member::MemberContent;
 use crate::member_table::Key;
@@ -20,8 +20,8 @@ use crate::text::Location;
 /// A module of addons.
 #[derive(Clone, Copy)]
 pub struct ModuleRef<'v> {
-    snapshot: &'v Snapshot,
-    module: &'v Module,
+    pub(super) snapshot: &'v Snapshot,
+    pub(super) module: &'v Module,
 }
 
 impl<'v> ModuleRef<'v> {
@@ -30,6 +30,10 @@ impl<'v> ModuleRef<'v> {
             snapshot,
             module: snapshot.data.layout.modules.get(name)?,
         })
+    }
+
+    pub(super) fn of(snapshot: &'v Snapshot, module: &'v Module) -> Self {
+        Self { snapshot, module }
     }
 
     /// The technical name.
@@ -70,6 +74,18 @@ impl<'v> ModuleRef<'v> {
         let classes = snapshot.data.definitions(&self.module.name).iter();
         classes.map(move |class| DefinitionRef { snapshot, class })
     }
+
+    /// Where the module names groups outside of access records and fields: in files of data, by
+    /// their order, in Python and in scripts.
+    #[must_use]
+    pub fn group_uses(&self) -> Vec<GroupUse> {
+        let names = self.snapshot.data().names_of_groups(self.module);
+        let uses = names.files.iter().flat_map(|file| {
+            let names = file.names.iter().filter(|name| name.is_certain);
+            names.map(|name| GroupUse::new(&self.module.name, file, name))
+        });
+        uses.collect()
+    }
 }
 
 /// One `class` statement: a part of a model, a Python mixin or a class of the ORM.
@@ -82,6 +98,10 @@ pub struct DefinitionRef<'v> {
 impl<'v> DefinitionRef<'v> {
     pub(crate) fn new(snapshot: &'v Snapshot, class: &'v ClassHandle) -> Self {
         Self { snapshot, class }
+    }
+
+    pub(crate) fn snapshot(&self) -> &'v Snapshot {
+        self.snapshot
     }
 
     pub(crate) fn handle(&self) -> &'v ClassHandle {

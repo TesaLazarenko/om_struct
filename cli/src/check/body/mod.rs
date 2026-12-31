@@ -6,13 +6,14 @@
 mod arguments;
 mod bindings;
 mod kinds;
+mod rules;
 mod walker;
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use om_struct::ModuleRef;
+use om_struct::{ModelRef, ModuleRef};
 use ruff_python_ast::visitor::{Visitor, walk_stmt};
 use ruff_python_ast::{ModModule, PySourceType, PythonVersion, Stmt};
 use ruff_python_parser::{ParseOptions, Parsed, parse_unchecked, parse_unchecked_source};
@@ -23,6 +24,20 @@ use super::unloaded::OTHER;
 use super::{Check, Subject};
 use crate::files::python_files;
 
+/// What the text of `eval` in a file of data may name.
+const EVAL: [&str; 10] = [
+    "Command",
+    "time",
+    "DateTime",
+    "datetime",
+    "timedelta",
+    "relativedelta",
+    "version",
+    "ref",
+    "pytz",
+    "obj",
+];
+
 /// Parses with the newest grammar; a broken file gives the part that the parser understood.
 pub(super) fn parsed(text: &str) -> Parsed<ModModule> {
     let options = ParseOptions::from(PySourceType::Python)
@@ -32,20 +47,29 @@ pub(super) fn parsed(text: &str) -> Parsed<ModModule> {
         .unwrap_or_else(|| parse_unchecked_source("", PySourceType::Python))
 }
 
+/// The names in the text of `eval` that Odoo does not give to it.
+pub(super) fn unknown_names_of_eval(text: &str) -> Vec<String> {
+    let tree = parsed(text.trim());
+    match &tree.suite()[..] {
+        [Stmt::Expr(value)] => rules::unknown_names(&value.value, |name| EVAL.contains(&name)),
+        _ => Vec::new(),
+    }
+}
+
 /// The text of a file with the places of its line breaks.
-struct Lines<'t> {
+pub(super) struct Lines<'t> {
     text: &'t str,
     breaks: Vec<usize>,
 }
 
 impl<'t> Lines<'t> {
-    fn new(text: &'t str) -> Self {
+    pub(super) fn new(text: &'t str) -> Self {
         let breaks = text.bytes().enumerate().filter(|(_, byte)| *byte == b'\n');
         let breaks = breaks.map(|(position, _)| position).collect();
         Self { text, breaks }
     }
 
-    fn line(&self, offset: TextSize) -> u32 {
+    pub(super) fn line(&self, offset: TextSize) -> u32 {
         let before = self
             .breaks
             .partition_point(|position| *position < offset.to_usize());
@@ -80,6 +104,26 @@ impl<'v> Check<'v> {
         }
         for path in others.iter().filter(|path| !files.contains_key(&***path)) {
             self.file(path, &[]);
+        }
+    }
+
+    /// Why paths of fields in the text of a domain break.
+    pub(super) fn problems_of_domain(
+        &self,
+        model: ModelRef<'v>,
+        path: &Path,
+        text: &str,
+    ) -> Vec<String> {
+        let tree = parsed(text.trim());
+        let lines = Lines::new(text);
+        let mut walker = Walker::new(self, None, &lines, path);
+        match &tree.suite()[..] {
+            [Stmt::Expr(domain)] => {
+                let mut problems = walker.problems_of_domain(model, &domain.value);
+                problems.extend(walker.problems_of_rule(&domain.value));
+                problems
+            }
+            _ => Vec::new(),
         }
     }
 

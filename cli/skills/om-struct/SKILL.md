@@ -1,6 +1,6 @@
 ---
 name: om-struct
-description: For Python code only. Use BEFORE you write, fix, review or port Python code of an Odoo 17-20 module, however small the change, and again after it. Also for any question about Odoo models - which fields and methods a model has, who defines or overrides them, the order of super(), signatures, files and lines. The installed command om-struct answers from the sources of this very version, and om-struct check MODULE finds every field, method and model name that does not exist, which grep and py_compile miss. Typical signs - _inherit, super(), depends, compute, related, AttributeError, KeyError or Invalid field on a model, an upgrade to another version. Do NOT use it, not even check, when you change only XML views, JavaScript, CSS or data files - it does not read them, so it can neither help nor verify such a change.
+description: For Python code and access rights. Use BEFORE you write, fix, review or port Python code of an Odoo 17-20 module, however small the change, and again after it. Also for any question about Odoo models - which fields and methods a model has, who defines or overrides them, the order of super(), signatures - and about who has access - which groups may read, write or delete a model, which rules limit its records, who sees a field, with files and lines. The installed command om-struct answers from the sources of this very version, and om-struct check MODULE finds every field, method, model and group that does not exist, which grep misses. Typical signs - _inherit, super(), depends, compute, related, AttributeError, KeyError or Invalid field on a model, an upgrade to another version, ir.model.access.csv, ir.access.csv, ir.rule, res.groups, groups=, AccessError. Do NOT use it, not even check or a look-up of a field, when you change only XML views, JavaScript, CSS or other data files - it does not read them.
 ---
 
 # om-struct
@@ -12,12 +12,12 @@ description: For Python code only. Use BEFORE you write, fix, review or port Pyt
 
 Run `om-struct help`: it is the full and current instruction.
 
-- **No such command.** Try `~/.local/bin/om-struct`, the usual place, which may be missing from `PATH`. If it is not there
-  either, tell the user and give them the link to the installation:
+- **No such command.** Try `~/.local/bin/om-struct`, the usual place, which may be missing from `PATH`. If it is not
+  there either, tell the user and give them the link to the installation:
   https://github.com/TesaLazarenko/om_struct/blob/main/cli/README.en.md. Do not install it without their consent. Until
   then search the sources as usual.
-- **It cannot find Odoo.** It needs `om-struct.toml` in the root of the project. Look for the directories, or ask the user,
-  create the file and say that you did:
+- **It cannot find Odoo.** It needs `om-struct.toml` in the root of the project. Look for the directories, or ask the
+  user, create the file and say that you did:
 
   ```toml
   odoo = "../odoo"      # has odoo/release.py
@@ -36,28 +36,43 @@ Run `om-struct help`: it is the full and current instruction.
 | The same with the code | add `--code`; only of one module: `--from sale_stock` |
 | All fields or methods of a model | `om-struct field sale.order`, `om-struct method sale.order` |
 | Which classes make the model? | `om-struct model sale.order` |
+| Who may do what with a model, which records, which fields? | `om-struct access sale.order` |
+| What may a user with this group do? Where does this `AccessError` come from? | `om-struct access sale.order --group sales_team.group_sale_salesman` |
+| What does a group imply and grant, which menus, views and code name it? | `om-struct group base.group_user` |
 | What does a module depend on and add? | `om-struct module sale_stock` |
 | I know only a part of the name | `om-struct find warehouse` |
-| Does my module use names that do not exist? | `om-struct check my_module` |
+| Does my module use names that do not exist? Are its access rights right? | `om-struct check my_module` |
 
-Add `-m MODULE` with the module you are writing: the answer then has only what its `depends` really give. In the directory
-of a module that is the default.
+Add `-m MODULE` with the module you are writing: the answer then has only what its `depends` really give. In the
+directory of a module that is the default.
 
 ## How to work
 
 1. Before you use or override a field or a method, ask about it. Do not rely on memory: names and signatures differ
    between versions of Odoo.
-2. If the answer says `put it into depends`, the name exists but the module does not see it. Add the dependency only if the
-   task allows it, otherwise find another way.
-3. After every change of Python code run `om-struct check my_module` and read all of the report:
+2. If the answer says `put it into depends`, the name exists but the module does not see it. Add the dependency only if
+   the task allows it, otherwise find another way.
+3. A new model needs a grant, or only the superuser can use it. First ask `om-struct access` about a similar model to
+   see which groups fit; the answer also has the `model_id` for the file. The file is `security/ir.model.access.csv`, in
+   Odoo 20 `security/ir.access.csv`, and `data` of the manifest names it after the file that creates its groups. The
+   headers:
+
+   ```text
+   id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+   id,name,model_id,group_id/id,operation,domain
+   ```
+
+   The second is of Odoo 20: `operation` has letters of `crud`, `u` is write, and a line without a group is a
+   restriction for everyone, not a grant.
+4. After every change of Python code or access rights run `om-struct check my_module` and read all of the report:
    - **problems** are names that do not exist and overrides that do not fit: open the line, make sure, then correct it;
-   - **check by hand** are names that nothing in sight has, but the model is not evident: look at each one, names from an old
-     version of Odoo hide here;
+   - **check by hand** are names that nothing in sight has, but the model is not evident: look at each one, names from
+     an old version of Odoo hide here;
    - **not fully checked** means that a part was not read: remove the reason first.
-4. If your terminal cuts a long answer, narrow it with `--from` or `grep`. The program itself never cuts.
+5. If your terminal cuts a long answer, narrow it with `--from` or `grep`. The program itself never cuts.
 
 ## What it does not tell
 
-`0 problems` does not mean that the module works. The program does not read XML, JavaScript, access rights, data files and
-tests, does not check types and does not know which modules a database has. Check these in other ways, and run the tests of
-the module.
+`0 problems` does not mean that the module works. In views, menus, actions and JavaScript the program reads only names
+of groups. It does not read tests, does not check types and does not know which modules a database has. Check these in
+other ways, and run the tests of the module.

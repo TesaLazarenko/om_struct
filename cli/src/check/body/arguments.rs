@@ -120,6 +120,16 @@ impl<'a, 'v> Walker<'_, 'a, 'v> {
         }
     }
 
+    pub(super) fn problems_of_domain(&self, model: ModelRef<'v>, domain: &Expr) -> Vec<String> {
+        let owner = Owner {
+            model,
+            is_self: false,
+        };
+        let mut wrong = Vec::new();
+        self.domain(owner, domain, &mut wrong);
+        wrong.into_iter().map(|wrong| wrong.problem).collect()
+    }
+
     /// Why a path of fields breaks. Names that the method asks about are trusted.
     pub(super) fn broken(&self, owner: Owner<'v>, path: &str) -> Option<String> {
         if path.is_empty() || owner.is_open() || path.split('.').any(|name| self.is_asked(name)) {

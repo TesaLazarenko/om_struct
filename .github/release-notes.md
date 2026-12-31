@@ -1,7 +1,7 @@
 ## Which file to take
 
-**The program `om-struct`** answers questions about Odoo models in the terminal and checks modules. This command takes the
-right file for your processor (`om-struct-linux-x86_64` or `om-struct-linux-aarch64`):
+**The program `om-struct`** answers questions about Odoo models in the terminal and checks modules. This command takes
+the right file for your processor (`om-struct-linux-x86_64` or `om-struct-linux-aarch64`):
 
 ```bash
 curl -fL --create-dirs -o ~/.local/bin/om-struct "https://github.com/TesaLazarenko/om_struct/releases/download/vVERSION/om-struct-linux-$(uname -m)" && chmod +x ~/.local/bin/om-struct

@@ -1,0 +1,6 @@
+id,name,model_id,group_id/id,operation,domain
+access_shlf,shelf typo,shop.shlf,sale.group_manager,r,
+access_shelf_salesman,shelf salesman,shop.shelf,sale.group_salesmen,r,
+access_shelf_manager,shelf manager,shop.shelf,sale.group_manager,rwc,
+access_shelf_none,shelf none,shop.shelf,sale.group_manager,x,
+rule_shelf_company,shelf company,shop.shelf,,crud,"[('compny_id', 'in', company_ids)]"
