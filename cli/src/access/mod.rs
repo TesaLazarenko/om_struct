@@ -22,7 +22,7 @@ pub(crate) use self::written::is_written_in;
 use self::written::written_in;
 use crate::Mistake;
 use crate::arguments::{Command, NAMED_FIELD, Request};
-use crate::field::split_model;
+use crate::member_commands::split_model;
 use crate::perspective::Perspective;
 
 const GRANTS: &str = "grants, a user needs one of them:";

@@ -11,6 +11,7 @@ mod files;
 mod find;
 mod group;
 mod listing;
+mod member_commands;
 mod members;
 mod method;
 mod model;
@@ -22,6 +23,8 @@ mod settings;
 mod similar;
 
 use std::path::Path;
+
+use om_struct::{FieldRef, MethodRef};
 
 use self::arguments::{Command, Request};
 use self::perspective::{Perspective, module_at};
@@ -96,8 +99,8 @@ fn answer(words: &[String], current: &Path, home: Option<&Path>) -> Result<Outpu
     let seen = Perspective::new(&snapshot, &request, current)?;
     let text = match request.command {
         Command::Model => model::answer(&seen, &request),
-        Command::Field => field::answer(&seen, &request)?,
-        Command::Method => method::answer(&seen, &request)?,
+        Command::Field => member_commands::answer::<FieldRef<'_>>(&seen, &request)?,
+        Command::Method => member_commands::answer::<MethodRef<'_>>(&seen, &request)?,
         Command::Access => access::answer(&seen, &request)?,
         Command::Group => group::answer(&seen, &request),
         Command::Find => find::answer(&seen, &request),
