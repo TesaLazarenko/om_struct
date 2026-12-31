@@ -98,7 +98,7 @@ The same for your own code in Python 3.10 or newer. The command takes the ready 
 ARM; run it in a virtual environment:
 
 ```bash
-pip install "https://github.com/TesaLazarenko/om_struct/releases/download/v0.4.0/om_struct-0.4.0-cp310-abi3-manylinux_2_17_$(uname -m).whl"
+pip install "https://github.com/TesaLazarenko/om_struct/releases/download/v0.5.0/om_struct-0.5.0-cp310-abi3-manylinux_2_17_$(uname -m).whl"
 ```
 
 ```python
@@ -234,7 +234,7 @@ Odoo](tests/oracle/README.en.md).
 
 1. Raise `version` in `Cargo.toml`, write the same version into the commands `pip install` of `README` and
    `python/README` in both languages (a test reminds of it) and commit the change together with `Cargo.lock`.
-2. Make a tag with the same version, for example `v0.4.0`, and push it.
+2. Make a tag with the same version, for example `v0.5.0`, and push it.
 
 GitHub Actions checks the code, builds the Python packages and the program `om-struct` for Linux, runs the tests on them
 and adds them to a new release with the explanation from `.github/release-notes.md` which file is for whom. If anything
