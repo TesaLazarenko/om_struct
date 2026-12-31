@@ -3,6 +3,7 @@
 
 //! The same work with many items, shared between threads.
 
+use std::num::NonZeroUsize;
 use std::panic::resume_unwind;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -16,6 +17,9 @@ const STACK_SIZE: usize = 8 << 20;
 
 /// The helpers that work now in the whole process.
 static BUSY: AtomicUsize = AtomicUsize::new(0);
+
+/// The threads that the process may use at once.
+static LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 /// The right to run one more thread, until it is dropped.
 struct Permit;
@@ -76,15 +80,31 @@ pub fn map<T: Sync, R: Send>(items: &[T], act: impl Fn(&T) -> R + Sync) -> Vec<R
     done.into_iter().map(|(_, result)| result).collect()
 }
 
-/// How many threads are worth starting for parsing; 1 means that it goes faster without them.
-pub(crate) fn parsers() -> usize {
-    thread_count().min(MAX_PARSERS)
+/// Lets the whole process work in no more threads than this, the one that asks included. Without
+/// it there are as many as [`processors`], and never more.
+pub fn set_limit(count: NonZeroUsize) {
+    LIMIT.store(count.get(), Ordering::Relaxed);
 }
 
-fn thread_count() -> usize {
+/// The processors that this process may use.
+#[must_use]
+pub fn processors() -> usize {
     static COUNT: LazyLock<usize> =
         LazyLock::new(|| thread::available_parallelism().map_or(1, usize::from));
     *COUNT
+}
+
+/// How many threads are worth starting for parsing, beside the one that follows imports.
+pub(crate) fn parsers() -> usize {
+    if thread_count() == 1 {
+        return 0;
+    }
+    let others = LIMIT.load(Ordering::Relaxed) - 1;
+    processors().min(others).min(MAX_PARSERS)
+}
+
+fn thread_count() -> usize {
+    processors().min(LIMIT.load(Ordering::Relaxed))
 }
 
 #[cfg(test)]

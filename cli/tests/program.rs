@@ -266,6 +266,9 @@ fn wrong_usage_has_its_own_code() {
         ("field sale.order --code", "--code needs the name"),
         ("field --from sale --code", "--code needs the name"),
         ("model sale.order extra", "one word too many"),
+        ("check --threads 0", "--threads 0: threads must be"),
+        ("check --threads many", "--threads many: threads must be"),
+        ("check --threads", "--threads needs a value"),
     ] {
         let output = ask(&shop(), words);
         assert_eq!(output.code, 2, "{words}");
@@ -294,6 +297,14 @@ fn a_wrong_settings_file_is_named_with_the_line() {
             "om-struct.toml:2: odoo: no directory",
         ),
         ("odoo = \n", "om-struct.toml:1: "),
+        (
+            "odoo = 'odoo'\naddons = []\nthreads = 0\n",
+            "om-struct.toml:3: threads must be a whole number, 1 or more",
+        ),
+        (
+            "odoo = 'odoo'\naddons = []\nthreads = '2'\n",
+            "om-struct.toml:3: threads must be",
+        ),
     ] {
         let output = ask(&shop().file("om-struct.toml", text), "module sale");
         assert_eq!(output.code, 2);
@@ -306,6 +317,23 @@ fn options_replace_the_settings_file() {
     let sources = shop().file("om-struct.toml", "odoo = 'none'\naddons = ['addons']\n");
     let text = answer(&sources, "module sale --odoo=odoo --addons addons");
     assert!(text.starts_with("sale  addons/sale\n"), "{text}");
+}
+
+#[test]
+fn the_number_of_threads_does_not_change_the_answer() {
+    let check = |sources: Sources, words: &str| ask(&sources, words).text;
+    let expected = check(shop(), "check");
+    assert!(expected.contains("sale: "), "{expected}");
+    let settings = "odoo = 'odoo'\naddons = ['addons']\nthreads = 1\n";
+    let limited = shop().file("om-struct.toml", settings);
+    assert_eq!(check(limited, "check"), expected);
+    for words in [
+        "check --threads 1",
+        "check --threads=2",
+        "check --threads 1000",
+    ] {
+        assert_eq!(check(shop(), words), expected);
+    }
 }
 
 #[test]

@@ -3,6 +3,7 @@
 
 //! The words of the command line.
 
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use crate::Mistake;
@@ -39,6 +40,7 @@ pub(crate) struct Request {
     pub(crate) with_unchecked: bool,
     pub(crate) odoo: Option<PathBuf>,
     pub(crate) addons: Vec<PathBuf>,
+    pub(crate) threads: Option<NonZeroUsize>,
 }
 
 impl Command {
@@ -106,6 +108,7 @@ impl Request {
             with_unchecked: false,
             odoo: None,
             addons: Vec::new(),
+            threads: None,
         };
         let mut words = words.iter();
         while let Some(word) = words.next() {
@@ -143,11 +146,12 @@ impl Request {
                 }
                 "--odoo" => request.odoo = Some(value()?.into()),
                 "--addons" => request.addons.push(value()?.into()),
+                "--threads" => request.threads = Some(threads(&value()?)?),
                 "--code" => request.with_code = true,
                 "--unchecked" => request.with_unchecked = true,
                 _ => {
                     return Err(Mistake(format!(
-                        "no option {flag}; there are -m, --from, --group, --code, --unchecked, --odoo, --addons, --help, --version and --licenses"
+                        "no option {flag}; there are -m, --from, --group, --code, --unchecked, --odoo, --addons, --threads, --help, --version and --licenses"
                     )));
                 }
             }
@@ -173,6 +177,7 @@ impl Request {
             || self.with_unchecked
             || self.odoo.is_some()
             || !self.addons.is_empty()
+            || self.threads.is_some()
     }
 
     fn checked(self) -> Result<Self, Mistake> {
@@ -239,9 +244,17 @@ impl Request {
 /// `--from` with a field that is named.
 pub(crate) const NAMED_FIELD: &str = "--from is not for a named field";
 
+fn threads(word: &str) -> Result<NonZeroUsize, Mistake> {
+    let count = word.parse().ok();
+    count.ok_or_else(|| Mistake(format!("--threads {word}: {NO_COUNT}")))
+}
+
+/// What a number of threads must be.
+pub(crate) const NO_COUNT: &str = "threads must be a whole number, 1 or more";
+
 fn takes_value(flag: &str) -> bool {
     matches!(
         flag,
-        "-m" | "--module" | "--from" | "--group" | "--odoo" | "--addons"
+        "-m" | "--module" | "--from" | "--group" | "--odoo" | "--addons" | "--threads"
     )
 }

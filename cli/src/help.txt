@@ -29,6 +29,8 @@ Name a model to get a list, name a field or a method to get everything about it.
   --from MODULE  whose code: only what is written in this module
   --code         add the code of the named fields and methods
   --unchecked    list also every use of a name that check could not check
+  --threads N    work in at most N threads; without it as threads in om-struct.toml says,
+                 or in half as many as there are processors
 
 [sale_stock > sale] means that sale_stock overrides sale.
 Answers are never cut. If your terminal cuts a long one, add --from, use grep or write it to a file: ... > FILE

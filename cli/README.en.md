@@ -64,6 +64,7 @@ addons = ["addons"]
 |---|---|
 | `odoo` | the directory that has `odoo/release.py`: a clone of the Odoo repository or `site-packages` |
 | `addons` | a list of directories that **hold** your modules, not the modules themselves. The modules of Odoo are added without it |
+| `threads` | optional: how many threads may work at once, from 1. Without this key there are half as many as processors, but at least one |
 
 Check that both Odoo and your module are found; the answer has its dependencies and models:
 
@@ -74,8 +75,8 @@ om-struct module my_module
 Relative paths start from this file, `~` is the home directory. The program looks for the file in the current directory
 and above.
 
-The same can be given in a command: `--odoo DIR` and `--addons DIR`. The option acts instead of the entry in the file,
-so for several directories repeat `--addons` for each of them.
+The same can be given in a command: `--odoo DIR`, `--addons DIR` and `--threads 4`. The option acts instead of the entry
+in the file, so for several directories repeat `--addons` for each of them.
 
 ## Commands
 

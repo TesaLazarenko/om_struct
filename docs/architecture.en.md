@@ -138,7 +138,7 @@ Where this speed comes from:
 
 - **Files are read while the loader follows imports.** Threads walk the directories of modules and parse files ahead,
   and the loader takes what is ready or parses itself what they have not reached yet. There are at most 8 of them: more
-  only wait for memory. Manifests and the check whether files have changed use all processors.
+  only wait for memory. Manifests and the check whether files have changed use all allowed processors.
 - **What has not changed is not worked out again.** `refresh()` keeps the same list of modules when it is equal. A new
   snapshot first compares the size and time of all files that the last one read or looked for in vain. If everything is
   in place, both snapshots share their data. If only the contents of files of modules have changed, just these files and
@@ -156,7 +156,8 @@ Where this speed comes from:
   answers are printed in the order of modules (`cli/src/members.rs`).
 - **All threads together are no more than the processors.** `src/threads.rs` counts them for the whole process, so work
   inside of other work takes only free processors. This way `access_gaps()` of one module is searched for in threads and
-  does not slow down `check` of all.
+  does not slow down `check` of all. `threads::set_limit()` sets a lower limit for the whole process. The program
+  `om-struct` takes half of the processors, or the number in `threads` of `om-struct.toml` or in `--threads`.
 - **Access rights are read when they are first asked about.** Whoever asks only about models spends no time on files of
   data. A change of CSV or XML does not make Python be read again, and unchanged files of data are not read twice.
 - **A project keeps the data of the last snapshot** to start the next one from it, even when no snapshot is left.

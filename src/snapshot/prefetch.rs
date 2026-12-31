@@ -25,7 +25,7 @@ pub(super) fn with_prefetch<R>(
     cache: &FileCache<FileFacts>,
     load: impl FnOnce() -> R,
 ) -> R {
-    if parsers() == 1 {
+    if parsers() == 0 {
         return load();
     }
     let core = layout.odoo.join("odoo");

@@ -4,24 +4,26 @@
 //! Where Odoo and the modules are: `om-struct.toml` and the options.
 
 use std::fs;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
-use om_struct::Project;
+use om_struct::{Project, threads};
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
 use crate::Mistake;
-use crate::arguments::Request;
+use crate::arguments::{NO_COUNT, Request};
 
 const FILE: &str = "om-struct.toml";
 const SAMPLE: &str = "odoo = \"../odoo\"       # the directory with odoo/release.py
 addons = [\"addons\"]    # the directories that hold your modules; those of Odoo are added";
 
-/// The directories to read.
+/// The directories to read and how many threads may do it.
 #[derive(Debug)]
 pub(crate) struct Settings {
     odoo: PathBuf,
     addons: Vec<PathBuf>,
+    threads: Option<NonZeroUsize>,
 }
 
 impl Settings {
@@ -36,32 +38,36 @@ impl Settings {
         let addons = request.addons.iter();
         let addons = addons.map(|path| directory(&current.join(path), "--addons"));
         let addons: Vec<_> = addons.collect::<Result<_, _>>()?;
-        if let Some(odoo) = odoo {
-            let odoo = odoo?;
-            let addons = match (addons.is_empty(), nearest_file(current)) {
-                (true, Some(file)) => SettingsFile::read(&file, home)?.addons()?,
-                _ => addons,
-            };
-            return Ok(Self { odoo, addons });
-        }
-        let Some(file) = nearest_file(current) else {
-            return Err(Mistake(format!(
-                "no {FILE} in {} or above; create it in the root of the project:\n\n{SAMPLE}\n\nor pass --odoo DIR and --addons DIR",
-                current.display()
-            )));
+        let file = nearest_file(current);
+        let file = file.map(|file| SettingsFile::read(&file, home));
+        let file = file.transpose()?;
+        let threads = request.threads;
+        let threads = threads.or_else(|| file.as_ref().and_then(|file| file.threads));
+        let odoo = match (odoo, &file) {
+            (Some(odoo), _) => odoo?,
+            (None, Some(file)) => file.odoo()?,
+            (None, None) => {
+                return Err(Mistake(format!(
+                    "no {FILE} in {} or above; create it in the root of the project:\n\n{SAMPLE}\n\nor pass --odoo DIR and --addons DIR",
+                    current.display()
+                )));
+            }
         };
-        let file = SettingsFile::read(&file, home)?;
+        let addons = match file {
+            Some(file) if addons.is_empty() => file.addons()?,
+            _ => addons,
+        };
         Ok(Self {
-            odoo: file.odoo()?,
-            addons: if addons.is_empty() {
-                file.addons()?
-            } else {
-                addons
-            },
+            odoo,
+            addons,
+            threads,
         })
     }
 
+    /// Without a word about threads they take half of the processors.
     pub(crate) fn open(&self) -> Result<Project, Mistake> {
+        let half = || NonZeroUsize::new(threads::processors() / 2);
+        threads::set_limit(self.threads.or_else(half).unwrap_or(NonZeroUsize::MIN));
         Ok(Project::open(&self.odoo, &self.addons)?)
     }
 }
@@ -72,6 +78,7 @@ struct SettingsFile<'h> {
     home: Option<&'h Path>,
     odoo: Option<Written<String>>,
     addons: Option<Vec<Written<String>>>,
+    threads: Option<NonZeroUsize>,
 }
 
 struct Written<T> {
@@ -100,6 +107,7 @@ impl<'h> SettingsFile<'h> {
             home,
             odoo: None,
             addons: None,
+            threads: None,
         };
         let written = |value: &Spanned<DeValue<'_>>, what: &str| {
             let start = value.span().start;
@@ -119,8 +127,14 @@ impl<'h> SettingsFile<'h> {
                     let items = items.iter().map(|item| written(item, expected));
                     file.addons = Some(items.collect::<Result<_, _>>()?);
                 }
+                "threads" => {
+                    let count = value.get_ref().as_integer();
+                    let count = count.and_then(|count| count.to_string().parse().ok());
+                    let wrong = || wrong(value.span().start, NO_COUNT);
+                    file.threads = Some(count.ok_or_else(wrong)?);
+                }
                 other => {
-                    let message = format!("no key {other}; there are odoo and addons");
+                    let message = format!("no key {other}; there are odoo, addons and threads");
                     return Err(wrong(key.span().start, &message));
                 }
             }
