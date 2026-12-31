@@ -97,7 +97,7 @@ addons/my_module/models/sale.py:8  .product_uom: sale.order.line has no product_
 ARM; запускайте її у віртуальному середовищі:
 
 ```bash
-pip install "https://github.com/TesaLazarenko/om_struct/releases/download/v0.5.0/om_struct-0.5.0-cp310-abi3-manylinux_2_17_$(uname -m).whl"
+pip install "https://github.com/TesaLazarenko/om_struct/releases/download/v0.5.1/om_struct-0.5.1-cp310-abi3-manylinux_2_17_$(uname -m).whl"
 ```
 
 ```python
@@ -230,7 +230,7 @@ Odoo](tests/oracle/README.md).
 
 1. Підніміть `version` у `Cargo.toml`, ту саму версію впишіть у команди `pip install` в `README` і `python/README` обома
    мовами (тест нагадає) і закомітьте зміну разом з `Cargo.lock`.
-2. Поставте тег із тією самою версією, наприклад `v0.5.0`, і запуште його.
+2. Поставте тег із тією самою версією, наприклад `v0.5.1`, і запуште його.
 
 GitHub Actions перевірить код, збере пакети Python і програму `om-struct` для Linux, прожене на них тести й додасть їх
 до нового випуску разом з поясненням з `.github/release-notes.md`, який файл кому потрібен. Якщо щось не пройшло,
