@@ -5,9 +5,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
-use om_struct::{Definition, Lookup, MemberContent};
+use om_struct::{Lookup, MemberContent};
 use ruff_python_ast::visitor::{Visitor, walk_expr, walk_stmt};
 use ruff_python_ast::{
     Comprehension, Decorator, ExceptHandler, Expr, ExprAttribute, ExprCall, ExprLambda,
@@ -17,8 +18,10 @@ use ruff_text_size::{Ranged, TextSize};
 
 use super::Lines;
 use super::arguments::Owner;
-use super::bindings::{Bindings, string};
-use super::kinds::{Kind, Layer, Scope};
+use super::bindings::{Bindings, Source, string, targets};
+use super::kind::Kind;
+use super::kinds::{Layer, Scope};
+use super::names::FileNames;
 use crate::check::signature::refusal;
 use crate::check::{Check, Subject, may_have_more};
 use crate::perspective::Optional;
@@ -29,9 +32,7 @@ pub(super) struct Walker<'c, 'a, 'v> {
     pub(super) subject: Option<Subject<'v>>,
     pub(super) lines: &'c Lines<'c>,
     pub(super) path: &'c Path,
-    pub(super) scope: Scope<'a, 'v>,
-    /// The classes that `super()` reaches; `None` when their order is not known.
-    reached: Option<Vec<Definition>>,
+    pub(super) scope: Scope<'c, 'a, 'v>,
     guarded: BTreeSet<&'a str>,
     guarded_in: BTreeSet<(&'a str, &'a str)>,
     /// What the method uses only when a module is installed.
@@ -45,19 +46,15 @@ impl<'c, 'a, 'v> Walker<'c, 'a, 'v> {
         check: &'c Check<'v>,
         subject: Option<Subject<'v>>,
         lines: &'c Lines<'c>,
+        file: Rc<FileNames>,
         path: &'c Path,
     ) -> Self {
-        let order = subject.and_then(|Subject { class, model }| {
-            let order = model.linearization_after(&class)?;
-            (!order.has_conflict && model.gaps().is_empty()).then_some(order)
-        });
         Self {
             check,
             subject,
             lines,
             path,
-            scope: Scope::new(&check.seen.view, subject),
-            reached: order.map(|order| order.classes.into_iter().skip(1).collect()),
+            scope: Scope::new(check, file, subject),
             guarded: BTreeSet::new(),
             guarded_in: BTreeSet::new(),
             optional: Optional::default(),
@@ -138,18 +135,24 @@ impl<'c, 'a, 'v> Walker<'c, 'a, 'v> {
 
     pub(super) fn function(&mut self, function: &'a StmtFunctionDef) {
         let is_method = self.scope.layers.is_empty();
-        let is_bound =
-            is_method && self.subject.is_some() && !function.decorator_list.iter().any(is_unbound);
-        let mut parameters = names_of(&function.parameters);
+        let first_kind = self.subject.filter(|_| is_method).and_then(|_| {
+            let decorators = &function.decorator_list;
+            if decorators.iter().any(|one| is_named(one, "classmethod")) {
+                return self.scope.own_class();
+            }
+            let is_static = decorators.iter().any(|one| is_named(one, "staticmethod"));
+            self.scope.own_records().filter(|_| !is_static)
+        });
+        let mut parameters = self.parameters(&function.parameters);
         let first = function.parameters.posonlyargs.first();
         if let Some(first) = first
             .or(function.parameters.args.first())
-            .filter(|_| is_bound)
+            .filter(|_| first_kind.is_some())
         {
-            parameters.insert(first.name().as_str(), self.scope.own_records());
+            parameters.insert(first.name().as_str(), first_kind);
         }
         if self.subject.is_none()
-            && let Some(env) = parameters.get_mut("env")
+            && let Some(env @ None) = parameters.get_mut("env")
         {
             *env = Some(Kind::Environment);
         }
@@ -164,7 +167,18 @@ impl<'c, 'a, 'v> Walker<'c, 'a, 'v> {
         }
         self.scope.enter(&parameters, &bindings);
         self.visit_body(&function.body);
-        self.scope.layers.pop();
+        self.scope.leave();
+    }
+
+    /// The parameters with what their annotations tell.
+    fn parameters(&self, parameters: &'a Parameters) -> Layer<'a, 'v> {
+        let mut layer = names_of(parameters);
+        for parameter in parameters.iter_non_variadic_params() {
+            let annotation = parameter.annotation();
+            let kind = annotation.and_then(|annotation| self.scope.annotated(annotation));
+            layer.insert(parameter.name().as_str(), kind);
+        }
+        layer
     }
 
     fn lambda(&mut self, lambda: &'a ExprLambda, first: Option<Kind<'v>>) {
@@ -185,18 +199,10 @@ impl<'c, 'a, 'v> Walker<'c, 'a, 'v> {
         self.scope.layers.push(BTreeMap::new());
         for generator in generators {
             self.visit_expr(&generator.iter);
-            let item = self.scope.item(&generator.iter);
-            let mut layer = Layer::new();
-            match &generator.target {
-                Expr::Name(name) => {
-                    layer.insert(name.id.as_str(), item);
-                }
-                target => {
-                    let mut names = Names::default();
-                    names.visit_expr(target);
-                    layer.extend(names.0.into_iter().map(|name| (name, None)));
-                }
-            }
+            let layer: Vec<_> = targets(&generator.target, Source::Item(&generator.iter))
+                .into_iter()
+                .map(|(name, binding)| (name, self.scope.bound(&binding)))
+                .collect();
             if let Some(current) = self.scope.layers.last_mut() {
                 current.extend(layer);
             }
@@ -227,9 +233,20 @@ impl<'c, 'a, 'v> Walker<'c, 'a, 'v> {
                     problem.filter(|_| !(is_self && self.check.seen.heirs_have(&model, &name)));
                 self.report_in(place, &format!(".{written}"), problem);
             }
+            Some(Kind::Class(model)) if name != "mro" && !may_have_more(&model) => {
+                let problem = self.check.missing_member(&model, &name);
+                let problem = problem.filter(|_| !self.check.seen.heirs_have(&model, &name));
+                self.report_in(place, &format!(".{written}"), problem);
+            }
             Some(Kind::Super) => self.attribute_of_super(place, written, &name),
-            Some(Kind::Records { model, .. }) => {
-                let is_missing = matches!(model.member(&name), Lookup::Absent);
+            Some(Kind::AnyRecords) => {
+                self.doubt_if(!self.is_of_base(&name), place, &attribute.value, written);
+            }
+            Some(Kind::Items(_) | Kind::Tuple(_) | Kind::Map(..)) => {
+                self.doubt_if(true, place, &attribute.value, written);
+            }
+            Some(Kind::Records { model, .. } | Kind::Class(model)) => {
+                let is_missing = name != "mro" && matches!(model.member(&name), Lookup::Absent);
                 self.doubt_if(is_missing, place, &attribute.value, written);
             }
             None => self.doubt_if(
@@ -242,8 +259,15 @@ impl<'c, 'a, 'v> Walker<'c, 'a, 'v> {
         }
     }
 
+    /// Whether every model has the name.
+    pub(super) fn is_of_base(&self, name: &str) -> bool {
+        let base = self.check.seen.view.model("base").found();
+        base.is_some_and(|base| base.member(name).found().is_some())
+    }
+
     fn attribute_of_super(&self, place: TextSize, written: &str, name: &str) {
-        let (Some(Subject { model, .. }), Some(reached)) = (self.subject, &self.reached) else {
+        let (Some(Subject { model, .. }), Some(reached)) = (self.subject, &self.scope.reached)
+        else {
             return;
         };
         let mut reached = reached.iter();
@@ -339,18 +363,25 @@ impl<'c, 'a, 'v> Walker<'c, 'a, 'v> {
             return None;
         };
         let name = method.attr.as_str();
+        let first = call.arguments.args.first();
+        let first = first.or_else(|| Some(&call.arguments.keywords.first()?.value));
+        let takes_records = matches!(name, "filtered" | "mapped" | "sorted" | "grouped");
+        let lambda = first
+            .filter(|_| takes_records)
+            .and_then(Expr::as_lambda_expr);
         let (model, is_self) = match owner {
             Kind::Records { model, is_self } => (model, is_self),
             Kind::Super => {
                 self.call_of_super(call, name);
                 (self.subject?.model, true)
             }
-            Kind::Environment => return None,
+            Kind::AnyRecords => {
+                self.doubtful_arguments(call, method);
+                return Some((lambda?, Kind::AnyRecords));
+            }
+            _ => return None,
         };
-        let first = call.arguments.args.first();
-        let first = first.or_else(|| Some(&call.arguments.keywords.first()?.value));
-        let takes_records = matches!(name, "filtered" | "mapped" | "sorted" | "grouped");
-        if let (Some(Expr::Lambda(lambda)), true) = (first, takes_records) {
+        if let Some(lambda) = lambda {
             return Some((lambda, Kind::Records { model, is_self }));
         }
         self.arguments(Owner { model, is_self }, name, call);
@@ -365,7 +396,7 @@ impl<'c, 'a, 'v> Walker<'c, 'a, 'v> {
             .iter()
             .map(|keyword| keyword.arg.as_ref());
         let names: Option<Vec<_>> = names.map(|name| Some(name?.as_str())).collect();
-        let (Some(names), Some(reached)) = (names, &self.reached) else {
+        let (Some(names), Some(reached)) = (names, &self.scope.reached) else {
             return;
         };
         if arguments.args.iter().any(Expr::is_starred_expr) || is_of_python(name) {
@@ -462,9 +493,9 @@ fn names_of<'v>(parameters: &Parameters) -> Layer<'_, 'v> {
     names.collect()
 }
 
-fn is_unbound(decorator: &Decorator) -> bool {
-    let name = decorator.expression.as_name_expr();
-    name.is_some_and(|name| matches!(name.id.as_str(), "staticmethod" | "classmethod"))
+fn is_named(decorator: &Decorator, name: &str) -> bool {
+    let written = decorator.expression.as_name_expr();
+    written.is_some_and(|written| written.id == name)
 }
 
 fn catches_missing_name(handler: &ExceptHandler) -> bool {

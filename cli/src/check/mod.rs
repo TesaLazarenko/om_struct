@@ -47,6 +47,7 @@ struct Check<'v> {
     findings: RefCell<Vec<Finding>>,
     doubts: RefCell<Vec<Doubt>>,
     merged: OnceCell<MergedRecords<'v>>,
+    files: RefCell<body::Files>,
 }
 
 /// A class of the module with its model.
@@ -115,6 +116,7 @@ fn report(seen: &Perspective<'_>, module: ModuleRef<'_>, with_unchecked: bool) -
         findings: RefCell::default(),
         doubts: RefCell::default(),
         merged: OnceCell::new(),
+        files: RefCell::default(),
     };
     let mut members = 0;
     for class in module.definitions() {

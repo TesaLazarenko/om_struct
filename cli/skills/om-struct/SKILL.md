@@ -67,7 +67,7 @@ directory of a module that is the default.
 4. After every change of Python code or access rights run `om-struct check my_module` and read all of the report:
    - **problems** are names that do not exist and overrides that do not fit: open the line, make sure, then correct it;
    - **check by hand** are names that nothing in sight has, but the model is not evident: look at each one, names from
-     an old version of Odoo hide here;
+     an old version of Odoo hide here; a type annotation (`order: SaleOrder`) makes the model evident;
    - **not fully checked** means that a part was not read: remove the reason first.
 5. If your terminal cuts a long answer, narrow it with `--from` or `grep`. The program itself never cuts.
 

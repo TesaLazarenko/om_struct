@@ -217,9 +217,14 @@ never checked: tests, names of arguments in overrides, views and files of data e
   JavaScript: Odoo says nothing about such a mistake, the button or the condition just does not work. The same goes for
   `has_group` in domains of access rights and for a group without its module: `group_user` in the place of
   `base.group_user`.
+- **The model of a value** is found from the code itself: `self`, `cls`, `env['res.partner']`, fields, loops, also
+  through `enumerate` and `zip`, variables and type annotations of parameters, results and variables:
+  `order: SaleOrder`, `-> Self`, `list[SaleOrder]`, `env: Environment`. In `env[name]`, where the model is known only
+  when the code runs, it knows what every model has. Objects of other packages and of ordinary classes are recognized by
+  the import and the annotation and are not taken for records.
 - **To check by hand** are places where the code does not show the model, for example when `user` is a parameter of a
   method, and nothing has such a name. Often these are objects of third-party libraries, but names from an old version
-  of Odoo hide here too. They do not change the exit code. In controllers and functions outside of models such places
+  of Odoo hide here too. They do not change the exit code. A type annotation removes the doubt. In controllers and functions outside of models such places
   are not shown.
 - If a dependency is missing or a file could not be parsed, the answer starts with `not fully checked` and the reason. A
   part of the problems is not visible then, so remove the reason first, for example add the directory with the missing

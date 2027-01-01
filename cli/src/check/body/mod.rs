@@ -3,15 +3,21 @@
 
 //! The code of methods. Only this directory and `unloaded.rs` know the parser.
 
+mod annotations;
 mod arguments;
 mod bindings;
+mod calls;
+mod kind;
 mod kinds;
+mod names;
+mod origins;
 mod rules;
 mod walker;
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::rc::Rc;
 
 use om_struct::{ModelRef, ModuleRef};
 use ruff_python_ast::visitor::{Visitor, walk_stmt};
@@ -19,6 +25,8 @@ use ruff_python_ast::{ModModule, PySourceType, PythonVersion, Stmt};
 use ruff_python_parser::{ParseOptions, Parsed, parse_unchecked, parse_unchecked_source};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
+use self::names::FileNames;
+pub(super) use self::origins::Files;
 use self::walker::Walker;
 use super::unloaded::OTHER;
 use super::{Check, Subject};
@@ -116,7 +124,7 @@ impl<'v> Check<'v> {
     ) -> Vec<String> {
         let tree = parsed(text.trim());
         let lines = Lines::new(text);
-        let mut walker = Walker::new(self, None, &lines, path);
+        let mut walker = Walker::new(self, None, &lines, Rc::default(), path);
         match &tree.suite()[..] {
             [Stmt::Expr(domain)] => {
                 let mut problems = walker.problems_of_domain(model, &domain.value);
@@ -137,6 +145,7 @@ impl<'v> Check<'v> {
             check: self,
             subjects,
             lines: &lines,
+            file: self.remember(FileNames::new(path, module.suite())),
             path,
         };
         classes.visit_body(module.suite());
@@ -148,12 +157,19 @@ struct Classes<'c, 'v> {
     check: &'c Check<'v>,
     subjects: &'c [Subject<'v>],
     lines: &'c Lines<'c>,
+    file: Rc<FileNames>,
     path: &'c Path,
 }
 
 impl<'c, 'v> Classes<'c, 'v> {
     fn walker<'a>(&self, subject: Option<Subject<'v>>) -> Walker<'c, 'a, 'v> {
-        Walker::new(self.check, subject, self.lines, self.path)
+        Walker::new(
+            self.check,
+            subject,
+            self.lines,
+            Rc::clone(&self.file),
+            self.path,
+        )
     }
 }
 

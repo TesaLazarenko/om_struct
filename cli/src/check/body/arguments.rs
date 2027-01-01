@@ -8,7 +8,7 @@ use ruff_python_ast::{Expr, ExprAttribute, ExprCall, Identifier, Stmt};
 use ruff_text_size::{Ranged, TextSize};
 
 use super::bindings::string;
-use super::kinds::Kind;
+use super::kind::Kind;
 use super::parsed;
 use super::walker::{Walker, ordered_fields};
 use crate::check::may_have_more;
@@ -273,11 +273,12 @@ impl<'a, 'v> Walker<'_, 'a, 'v> {
             }
             _ => Vec::new(),
         };
+        let is_any = matches!(self.scope.kind(&method.value), Some(Kind::AnyRecords));
         for (path, place) in paths {
             let owner = self.lines.source(method.value.range());
             let what = format!("{owner}.{name}('{path}')");
             for part in path.split('.').filter(|part| !part.is_empty()) {
-                if !self.is_asked(part) {
+                if !(self.is_asked(part) || is_any && self.is_of_base(part)) {
                     let line = self.lines.line(place);
                     self.check.doubt(self.path, line, what.clone(), part);
                 }

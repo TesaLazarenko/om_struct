@@ -1,66 +1,54 @@
 // Copyright 2026 Taras Shabaranskyi
 // SPDX-License-Identifier: Apache-2.0
 
-//! What an expression evidently is: a recordset of a known model, `env` or `super()`.
+//! What an expression evidently is, by the variables around it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
-use om_struct::{Lookup, ModelRef, View};
-use ruff_python_ast::{Expr, ExprCall, Operator};
+use om_struct::{Definition, ModelRef};
+use ruff_python_ast::{Expr, Operator};
 
-use super::bindings::{Binding, Bindings, string};
-use crate::check::Subject;
+use super::bindings::{Binding, Bindings, Source, string};
+use super::kind::Kind;
+use super::names::FileNames;
+use super::origins::Origin;
+use crate::check::{Check, Subject};
 use crate::path::{Walk, comodel, walk};
-
-#[derive(Clone, Copy)]
-pub(super) enum Kind<'v> {
-    /// A recordset. `is_self` tells that its real model may be an heir of this one.
-    Records {
-        model: ModelRef<'v>,
-        is_self: bool,
-    },
-    Environment,
-    Super,
-}
 
 /// The variables of a function, a lambda or a comprehension. `None` is for those whose model is
 /// not evident.
 pub(super) type Layer<'a, 'v> = BTreeMap<&'a str, Option<Kind<'v>>>;
 
 /// The variables around an expression.
-pub(super) struct Scope<'a, 'v> {
-    view: &'v View,
-    subject: Option<Subject<'v>>,
+pub(super) struct Scope<'c, 'a, 'v> {
+    pub(super) check: &'c Check<'v>,
+    /// The names of the file around.
+    pub(super) file: Rc<FileNames>,
+    pub(super) subject: Option<Subject<'v>>,
     pub(super) layers: Vec<Layer<'a, 'v>>,
-    imported: BTreeSet<&'a str>,
+    /// The classes that `super()` reaches; `None` when their order is not known.
+    pub(super) reached: Option<Vec<Definition>>,
+    /// The names that a function imports, with the number of its layer.
+    imported: BTreeSet<(usize, &'a str)>,
 }
 
-impl Kind<'_> {
-    /// The kind of a variable that is either of the two; `None` when they differ.
-    fn joined(self, other: Self) -> Option<Self> {
-        match (self, other) {
-            (
-                Self::Records { model, is_self },
-                Self::Records {
-                    model: other,
-                    is_self: is_also_self,
-                },
-            ) => (model.name() == other.name()).then_some(Self::Records {
-                model,
-                is_self: is_self || is_also_self,
-            }),
-            (Self::Environment, Self::Environment) => Some(Self::Environment),
-            _ => None,
-        }
-    }
-}
-
-impl<'a, 'v> Scope<'a, 'v> {
-    pub(super) fn new(view: &'v View, subject: Option<Subject<'v>>) -> Self {
+impl<'c, 'a, 'v> Scope<'c, 'a, 'v> {
+    pub(super) fn new(
+        check: &'c Check<'v>,
+        file: Rc<FileNames>,
+        subject: Option<Subject<'v>>,
+    ) -> Self {
+        let order = subject.and_then(|Subject { class, model }| {
+            let order = model.linearization_after(&class)?;
+            (!order.has_conflict && model.gaps().is_empty()).then_some(order)
+        });
         Self {
-            view,
+            check,
+            file,
             subject,
             layers: Vec::new(),
+            reached: order.map(|order| order.classes.into_iter().skip(1).collect()),
             imported: BTreeSet::new(),
         }
     }
@@ -73,18 +61,30 @@ impl<'a, 'v> Scope<'a, 'v> {
         })
     }
 
+    pub(super) fn own_class(&self) -> Option<Kind<'v>> {
+        Some(Kind::Class(self.subject?.model))
+    }
+
+    pub(super) fn annotated(&self, annotation: &Expr) -> Option<Kind<'v>> {
+        let own = self.own_records();
+        self.check.annotated(&self.file, annotation, own.as_ref())
+    }
+
     /// Adds the variables of a function. A variable has a model only when all its assignments
     /// give the same one.
     pub(super) fn enter(&mut self, parameters: &Layer<'a, 'v>, bindings: &Bindings<'a>) {
         let mut names: BTreeMap<&'a str, Vec<Binding<'a>>> = BTreeMap::new();
         for (name, binding) in &bindings.found {
-            names.entry(name).or_default().push(*binding);
+            names.entry(name).or_default().push(binding.clone());
         }
-        self.imported.extend(&bindings.imported);
+        let depth = self.layers.len();
+        let imported = bindings.imported.iter().map(|name| (depth, *name));
+        self.imported.extend(imported);
         let mut layer = parameters.clone();
         layer.extend(
             names
                 .keys()
+                .chain(&bindings.imported)
                 .filter(|name| !parameters.contains_key(*name))
                 .map(|name| (*name, None)),
         );
@@ -94,7 +94,15 @@ impl<'a, 'v> Scope<'a, 'v> {
         while self.refine(&names, parameters, true) {}
     }
 
-    /// Computes the variables again; true when something became known (or unknown, when strict).
+    /// Removes the variables of the function.
+    pub(super) fn leave(&mut self) {
+        self.layers.pop();
+        let depth = self.layers.len();
+        self.imported.retain(|(layer, _)| *layer < depth);
+    }
+
+    /// Computes the variables again; true when something became known or, when strict, less known.
+    /// A strict step only weakens what is known, so the steps come to an end.
     fn refine(
         &mut self,
         names: &BTreeMap<&'a str, Vec<Binding<'a>>>,
@@ -107,10 +115,12 @@ impl<'a, 'v> Scope<'a, 'v> {
             if current.is_some() != is_strict {
                 continue;
             }
-            let given = parameters.get(name).map(|kind| (*kind).ok_or(()));
+            let given = parameters.get(name).map(|kind| kind.clone().ok_or(()));
             let assigned = bindings
                 .iter()
-                .map(|binding| self.bound(*binding).ok_or(()));
+                .map(|binding| (binding, self.bound(binding)))
+                .filter(|(binding, kind)| kind.is_some() || !binding.is_declaration())
+                .map(|(_, kind)| kind.ok_or(()));
             let kinds: Vec<_> = given.into_iter().chain(assigned).collect();
             if is_strict && kinds.iter().any(Result::is_err) {
                 self.set(name, None);
@@ -120,7 +130,11 @@ impl<'a, 'v> Scope<'a, 'v> {
             let mut known = kinds.into_iter().flatten();
             let first = known.next();
             let joined = known.fold(first, |joined, kind| joined?.joined(kind));
-            if joined.is_some() != is_strict {
+            let joined = match &current {
+                Some(current) => joined.and_then(|kind| current.clone().joined(kind)),
+                None => joined,
+            };
+            if joined != current {
                 self.set(name, joined);
                 has_changed = true;
             }
@@ -134,47 +148,56 @@ impl<'a, 'v> Scope<'a, 'v> {
         }
     }
 
-    fn bound(&self, binding: Binding<'a>) -> Option<Kind<'v>> {
-        match binding {
-            Binding::Value(value) => self.kind(value),
-            Binding::Item(items) => self.item(items),
-            Binding::Opaque => None,
-        }
+    pub(super) fn bound(&self, binding: &Binding<'a>) -> Option<Kind<'v>> {
+        let whole = match binding.source {
+            Source::Value(value) => self.kind(value),
+            Source::Item(items) => self.item(items),
+            Source::Annotated(annotation, value) => {
+                let value = value.and_then(|value| self.kind(value));
+                match (self.annotated(annotation), value) {
+                    (_, Some(records @ Kind::Records { .. })) => Some(records),
+                    (None, value) => value,
+                    (annotated, _) => annotated,
+                }
+            }
+            Source::Opaque => None,
+        };
+        let mut positions = binding.positions.iter();
+        positions.try_fold(whole?, |kind, position| kind.part(*position))
     }
 
     /// Whether the name is a variable of the function and not something imported.
     pub(super) fn has_variable(&self, name: &str) -> bool {
-        !self.imported.contains(name) && self.layers.iter().any(|layer| layer.contains_key(name))
+        let mut layers = self.layers.iter();
+        let depth = layers.rposition(|layer| layer.contains_key(name));
+        depth.is_some_and(|depth| !self.imported.contains(&(depth, name)))
     }
 
     fn variable(&self, name: &str) -> Option<Kind<'v>> {
         let mut layers = self.layers.iter().rev();
-        *layers.find_map(|layer| layer.get(name))?
+        layers.find_map(|layer| layer.get(name))?.clone()
     }
 
     /// What a loop over the expression gives.
     pub(super) fn item(&self, items: &Expr) -> Option<Kind<'v>> {
-        self.kind(items)
-            .filter(|kind| matches!(kind, Kind::Records { .. }))
+        self.kind(items)?.item()
     }
 
     pub(super) fn kind(&self, expression: &Expr) -> Option<Kind<'v>> {
         match expression {
-            Expr::Name(name) => self.variable(&name.id),
+            Expr::Name(name) if self.has_variable(&name.id) => self.variable(&name.id),
+            Expr::Name(_) => self.foreign(expression),
             Expr::Attribute(attribute) => match self.kind(&attribute.value) {
-                Some(owner) => self.attribute(owner, &attribute.attr),
-                None => (attribute.attr.as_str() == "env").then_some(Kind::Environment),
+                _ if attribute.attr.as_str() == "env" => Some(Kind::Environment),
+                Some(owner) => self.attribute(&owner, &attribute.attr),
+                None => self.foreign(expression),
             },
             Expr::Subscript(subscript) => {
-                let key = string(&subscript.slice);
-                match (self.kind(&subscript.value)?, key) {
-                    (Kind::Environment, Some(model)) => self.model(model),
-                    (records @ Kind::Records { .. }, None) if is_position(&subscript.slice) => {
-                        Some(records)
-                    }
-                    (Kind::Records { model, .. }, Some(field)) => self.related(model, field),
-                    _ => None,
-                }
+                self.subscript(&self.kind(&subscript.value)?, &subscript.slice)
+            }
+            Expr::Tuple(tuple) if !tuple.elts.iter().any(Expr::is_starred_expr) => {
+                let parts = tuple.elts.iter();
+                Some(Kind::tuple(parts.map(|part| self.kind(part))))
             }
             Expr::Call(call) => self.call(call),
             Expr::Named(named) => self.kind(&named.value),
@@ -187,9 +210,7 @@ impl<'a, 'v> Scope<'a, 'v> {
                 left.joined(self.kind(&operation.right)?)
             }
             Expr::BoolOp(operation) => {
-                let mut kinds = operation.values.iter().map(|value| self.kind(value));
-                let first = kinds.next()?;
-                kinds.fold(first, |joined, kind| joined?.joined(kind?))
+                Kind::common(operation.values.iter().map(|value| self.kind(value)))
             }
             Expr::If(choice) => self.kind(&choice.body)?.joined(self.kind(&choice.orelse)?),
             _ => None,
@@ -199,16 +220,27 @@ impl<'a, 'v> Scope<'a, 'v> {
     /// Whether `env` is surely of this Odoo. The owner of another one may be a connection to a
     /// server, which has its own models.
     pub(super) fn is_own_environment(&self, environment: &Expr) -> bool {
-        let Expr::Attribute(attribute) = environment else {
-            return true;
+        let attribute = match environment {
+            Expr::Call(call) => return self.is_own_environment(&call.func),
+            Expr::Attribute(attribute) if attribute.attr.as_str() == "env" => attribute,
+            _ => return true,
         };
         let owner = attribute.value.as_name_expr();
         owner.is_some_and(|owner| matches!(&*owner.id, "self" | "cls" | "request"))
-            || self.kind(&attribute.value).is_some()
+            || matches!(
+                self.kind(&attribute.value),
+                Some(
+                    Kind::Records { .. }
+                        | Kind::AnyRecords
+                        | Kind::Class(_)
+                        | Kind::Environment
+                        | Kind::Super
+                )
+            )
     }
 
-    fn model(&self, name: &str) -> Option<Kind<'v>> {
-        let model = self.view.model(name).found()?;
+    pub(super) fn model(&self, name: &str) -> Option<Kind<'v>> {
+        let model = self.check.seen.view.model(name).found()?;
         Some(Kind::Records {
             model,
             is_self: false,
@@ -217,55 +249,76 @@ impl<'a, 'v> Scope<'a, 'v> {
 
     /// The records at the end of a path of fields.
     pub(super) fn related(&self, model: ModelRef<'v>, path: &str) -> Option<Kind<'v>> {
-        let Walk::Field(steps) = walk(self.view, model, path) else {
+        let Walk::Field(steps) = walk(&self.check.seen.view, model, path) else {
             return None;
         };
-        let model = comodel(self.view, steps.last()?)?;
+        let model = comodel(&self.check.seen.view, steps.last()?)?;
         Some(Kind::Records {
             model,
             is_self: false,
         })
     }
 
-    fn attribute(&self, kind: Kind<'v>, name: &str) -> Option<Kind<'v>> {
-        match (kind, name) {
-            (Kind::Environment, "user") => self.model("res.users"),
-            (Kind::Environment, "company" | "companies") => self.model("res.company"),
-            (Kind::Records { .. }, "env") => Some(Kind::Environment),
-            (Kind::Records { .. }, "_origin") => Some(kind),
-            (Kind::Records { model, .. }, _) => match model.field(name) {
-                Lookup::Found(_) => self.related(model, name),
-                _ => None,
-            },
+    /// A part of another package: `requests.codes`.
+    fn foreign(&self, expression: &Expr) -> Option<Kind<'v>> {
+        let origin = self.origin(expression)?;
+        matches!(origin, Origin::Foreign).then_some(Kind::Foreign)
+    }
+
+    /// Where a name of the file comes from; variables hide the names of the file.
+    pub(super) fn origin(&self, expression: &Expr) -> Option<Origin> {
+        let mut first = expression;
+        while let Expr::Attribute(attribute) = first {
+            first = &attribute.value;
+        }
+        let name = first.as_name_expr()?;
+        let is_of_file = !self.has_variable(&name.id);
+        is_of_file.then(|| self.check.origin(&self.file, expression))?
+    }
+
+    fn subscript(&self, owner: &Kind<'v>, key: &Expr) -> Option<Kind<'v>> {
+        match (owner, string(key)) {
+            (Kind::Environment, Some(model)) => self.model(model),
+            (Kind::Environment, None) => Some(self.model_by(key).unwrap_or(Kind::AnyRecords)),
+            (Kind::Records { .. } | Kind::AnyRecords, None) if is_position(key) => {
+                Some(owner.clone())
+            }
+            (Kind::Records { model, .. }, Some(field)) => self.related(*model, field),
+            (Kind::Items(_), None) if key.is_slice_expr() => Some(owner.clone()),
+            (Kind::Items(item), None) => (**item).clone(),
+            (Kind::Map(_, value), _) => (**value).clone(),
+            (Kind::Tuple(parts), None) => {
+                let position = key.as_number_literal_expr()?.value.as_int()?.as_usize()?;
+                parts.get(position)?.clone()
+            }
+            (Kind::Foreign, _) => Some(Kind::Foreign),
             _ => None,
         }
     }
 
-    fn call(&self, call: &ExprCall) -> Option<Kind<'v>> {
-        let arguments = &call.arguments;
-        let method = match &*call.func {
-            Expr::Name(name) if name.id == "super" => {
-                let is_own = match arguments.args.first() {
-                    None => true,
-                    Some(Expr::Name(class)) => {
-                        let own = self.subject.map(|subject| subject.class.class_name());
-                        own.is_some_and(|own| class.id == *own)
-                    }
-                    Some(_) => false,
-                };
-                return is_own.then_some(Kind::Super);
+    /// `env[records._name]` is of the same model as the records.
+    fn model_by(&self, key: &Expr) -> Option<Kind<'v>> {
+        let attribute = key.as_attribute_expr()?;
+        let is_name = attribute.attr.as_str() == "_name";
+        let owner = is_name.then(|| self.kind(&attribute.value))??;
+        matches!(owner, Kind::Records { .. }).then_some(owner)
+    }
+
+    fn attribute(&self, owner: &Kind<'v>, name: &str) -> Option<Kind<'v>> {
+        match (owner, name) {
+            (Kind::Environment, "user") => self.model("res.users"),
+            (Kind::Environment, "company" | "companies") => self.model("res.company"),
+            (Kind::Records { .. } | Kind::AnyRecords, "_origin") => Some(owner.clone()),
+            (Kind::Records { model, .. }, _) => {
+                if model.field(name).found().is_some() {
+                    return self.related(*model, name);
+                }
+                let called = model.method(name).found()?.definitions();
+                self.returned(called, true, Some(owner))
             }
-            Expr::Attribute(method) => method,
-            _ => return None,
-        };
-        let owner = self.kind(&method.value)?;
-        match (owner, &*method.attr) {
-            (Kind::Super, name) if gives_same_model(name) => self.own_records(),
-            (Kind::Records { .. }, name) if gives_same_model(name) => Some(owner),
-            (Kind::Records { model, .. }, "mapped") => {
-                self.related(model, string(arguments.args.first()?)?)
-            }
-            (Kind::Records { .. }, "env") => Some(Kind::Environment),
+            // A field of a class is its description and not a value.
+            (Kind::Class(model), _) => model.field(name).found().map(|_| Kind::Object),
+            (Kind::Foreign, _) => Some(Kind::Foreign),
             _ => None,
         }
     }
@@ -278,29 +331,4 @@ fn is_position(key: &Expr) -> bool {
         Expr::UnaryOp(operation) => is_position(&operation.operand),
         _ => false,
     }
-}
-
-fn gives_same_model(method: &str) -> bool {
-    matches!(
-        method,
-        "browse"
-            | "concat"
-            | "copy"
-            | "create"
-            | "ensure_one"
-            | "exists"
-            | "filtered"
-            | "filtered_domain"
-            | "new"
-            | "search"
-            | "search_fetch"
-            | "sorted"
-            | "sudo"
-            | "union"
-            | "with_company"
-            | "with_context"
-            | "with_env"
-            | "with_prefetch"
-            | "with_user"
-    )
 }

@@ -11,7 +11,7 @@ use ruff_python_ast::visitor::{Visitor, walk_expr, walk_keyword};
 use ruff_python_ast::{Expr, ExprName, Keyword, Operator};
 
 use super::bindings::string;
-use super::kinds::Kind;
+use super::kind::Kind;
 use super::parsed;
 use super::walker::{Walker, is_of_python};
 use crate::perspective::Hint;

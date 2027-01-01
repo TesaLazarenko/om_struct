@@ -8,15 +8,72 @@ use std::collections::BTreeSet;
 use ruff_python_ast::visitor::{Visitor, walk_except_handler, walk_expr, walk_pattern, walk_stmt};
 use ruff_python_ast::{CmpOp, ExceptHandler, Expr, ExprCall, Identifier, Pattern, Stmt};
 
-/// One assignment to a variable.
+/// What an assignment takes the value from.
 #[derive(Clone, Copy)]
-pub(super) enum Binding<'a> {
-    /// The value of the expression.
+pub(super) enum Source<'a> {
     Value(&'a Expr),
     /// An item of the expression.
     Item(&'a Expr),
+    /// An annotation with the value, if there is one.
+    Annotated(&'a Expr, Option<&'a Expr>),
     /// Something that is not followed.
     Opaque,
+}
+
+/// One assignment to a variable.
+#[derive(Clone)]
+pub(super) struct Binding<'a> {
+    pub(super) source: Source<'a>,
+    /// The way to the variable in `first, (second, third) = value`.
+    pub(super) positions: Vec<usize>,
+}
+
+impl Binding<'_> {
+    fn opaque() -> Self {
+        Self {
+            source: Source::Opaque,
+            positions: Vec::new(),
+        }
+    }
+
+    /// `name: X` without a value.
+    pub(super) fn is_declaration(&self) -> bool {
+        matches!(self.source, Source::Annotated(_, None))
+    }
+}
+
+/// The variables of the target of an assignment or a loop.
+pub(super) fn targets<'a>(target: &'a Expr, source: Source<'a>) -> Vec<(&'a str, Binding<'a>)> {
+    let mut found = Vec::new();
+    let whole = Binding {
+        source,
+        positions: Vec::new(),
+    };
+    add_targets(target, whole, &mut found);
+    found
+}
+
+fn add_targets<'a>(
+    target: &'a Expr,
+    binding: Binding<'a>,
+    found: &mut Vec<(&'a str, Binding<'a>)>,
+) {
+    let parts = match target {
+        Expr::Name(name) => return found.push((&name.id, binding)),
+        Expr::Starred(starred) => return add_targets(&starred.value, Binding::opaque(), found),
+        Expr::Tuple(tuple) => &tuple.elts,
+        Expr::List(list) => &list.elts,
+        _ => return,
+    };
+    let has_star = parts.iter().any(Expr::is_starred_expr);
+    for (position, part) in parts.iter().enumerate() {
+        let mut binding = binding.clone();
+        binding.positions.push(position);
+        if has_star {
+            binding = Binding::opaque();
+        }
+        add_targets(part, binding, found);
+    }
 }
 
 #[derive(Default)]
@@ -49,51 +106,35 @@ impl<'a> Bindings<'a> {
         bindings
     }
 
-    fn bind(&mut self, target: &'a Expr, binding: Binding<'a>) {
-        match target {
-            Expr::Name(name) => self.found.push((name.id.as_str(), binding)),
-            Expr::Tuple(tuple) => self.bind_all(&tuple.elts),
-            Expr::List(list) => self.bind_all(&list.elts),
-            Expr::Starred(starred) => self.bind(&starred.value, Binding::Opaque),
-            _ => {}
-        }
-    }
-
-    fn bind_all(&mut self, targets: &'a [Expr]) {
-        for target in targets {
-            self.bind(target, Binding::Opaque);
-        }
+    fn bind(&mut self, target: &'a Expr, source: Source<'a>) {
+        self.found.extend(targets(target, source));
     }
 
     fn bind_name(&mut self, name: Option<&'a Identifier>) {
         self.found
-            .extend(name.map(|name| (name.as_str(), Binding::Opaque)));
+            .extend(name.map(|name| (name.as_str(), Binding::opaque())));
     }
 
     fn statement(&mut self, statement: &'a Stmt) {
         match statement {
             Stmt::Assign(assign) if !is_empty_value(&assign.value) => {
                 for target in &assign.targets {
-                    self.bind(target, Binding::Value(&assign.value));
+                    self.bind(target, Source::Value(&assign.value));
                 }
             }
             Stmt::AnnAssign(assign) => {
-                if let Some(value) = assign
-                    .value
-                    .as_deref()
-                    .filter(|value| !is_empty_value(value))
-                {
-                    self.bind(&assign.target, Binding::Value(value));
-                }
+                let value = assign.value.as_deref();
+                let value = value.filter(|value| !is_empty_value(value));
+                self.bind(&assign.target, Source::Annotated(&assign.annotation, value));
             }
-            Stmt::For(cycle) => self.bind(&cycle.target, Binding::Item(&cycle.iter)),
+            Stmt::For(cycle) => self.bind(&cycle.target, Source::Item(&cycle.iter)),
             Stmt::With(with) => {
                 for target in with
                     .items
                     .iter()
                     .filter_map(|item| item.optional_vars.as_deref())
                 {
-                    self.bind(target, Binding::Opaque);
+                    self.bind(target, Source::Opaque);
                 }
             }
             Stmt::Nonlocal(names) => self
@@ -165,7 +206,7 @@ impl<'a> Visitor<'a> for Bindings<'a> {
                 let inner = Self::of(&function.body);
                 let changed = inner.outer.into_iter();
                 self.found
-                    .extend(changed.map(|name| (name, Binding::Opaque)));
+                    .extend(changed.map(|name| (name, Binding::opaque())));
                 self.guarded.extend(inner.guarded);
                 self.guarded_in.extend(inner.guarded_in);
                 self.optional.extend(inner.optional);
@@ -205,9 +246,9 @@ impl<'a> Visitor<'a> for Bindings<'a> {
                 return;
             }
             Expr::Named(named) if self.comprehensions > 0 => {
-                self.bind(&named.target, Binding::Opaque);
+                self.bind(&named.target, Source::Opaque);
             }
-            Expr::Named(named) => self.bind(&named.target, Binding::Value(&named.value)),
+            Expr::Named(named) => self.bind(&named.target, Source::Value(&named.value)),
             Expr::Call(call) => self.guard(call),
             Expr::StringLiteral(text) => {
                 self.texts.insert(text.value.to_str());
