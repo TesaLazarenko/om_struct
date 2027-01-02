@@ -239,11 +239,11 @@ real mistakes too.
 
 ## For AI agents
 
-There is a ready [skill](skills/om-struct/SKILL.md): it tells the agent that the program exists, when to ask it and how
-to read the answers. For Claude Code install it like this:
+There is a ready [skill](../skills/om-struct/SKILL.md): it tells the agent that the program exists, when to ask it and
+how to read the answers. For Claude Code install it like this:
 
 ```bash
-curl -fL --create-dirs -o ~/.claude/skills/om-struct/SKILL.md https://raw.githubusercontent.com/TesaLazarenko/om_struct/main/cli/skills/om-struct/SKILL.md
+curl -fL --create-dirs -o ~/.claude/skills/om-struct/SKILL.md https://raw.githubusercontent.com/TesaLazarenko/om_struct/main/skills/om-struct/SKILL.md
 ```
 
 To give the skill to the whole team, put the file into `.claude/skills/om-struct/` of your project. For agents without

@@ -24,7 +24,7 @@ authors = ["Taras Shabaranskyi"]
 license.workspace = true
 publish = false
 description = "Static structure of Odoo models: inheritance, fields and methods without running Odoo"
-exclude = ["/.*", "/CLAUDE.md", "/cli", "/clippy.toml", "/docs", "/python", "/rustfmt.toml", "/tests"]
+exclude = ["/.*", "/CLAUDE.md", "/cli", "/clippy.toml", "/docs", "/python", "/rustfmt.toml", "/skills", "/tests"]
 
 [dependencies]
 csv-core = "0.1.13"

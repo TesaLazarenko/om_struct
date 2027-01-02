@@ -520,6 +520,7 @@ tests/
   oracle.rs        # the comparison, run separately
 python/            # the binding: src/ (Rust), python/om_struct/ (the package), tests/
 cli/               # the program om-struct: src/ (a file per command, check/ with the rules), tests/
+skills/            # the skill om-struct for AI agents
 ```
 
 | Dependency | What for |

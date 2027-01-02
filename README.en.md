@@ -87,10 +87,19 @@ my_module: 1 problem in 1 fields and methods
 addons/my_module/models/sale.py:8  .product_uom: sale.order.line has no product_uom; similar: product_id, product_uom_id, product_type, product_uom_qty, product_uom_readonly
 ```
 
-**For AI agents** there is a ready [skill](cli/README.en.md#for-ai-agents): the agent asks the program before it writes
-code and checks the module after a change instead of guessing the names of fields.
-
 Installation, all commands and the check of a module are described in the [guide for the program](cli/README.en.md).
+
+### AI agents
+
+There is a ready [skill](skills/om-struct/SKILL.md): with it the agent asks the program before it writes code and checks
+the module after a change instead of guessing the names of fields. For Claude Code this command installs it:
+
+```bash
+curl -fL --create-dirs -o ~/.claude/skills/om-struct/SKILL.md https://raw.githubusercontent.com/TesaLazarenko/om_struct/main/skills/om-struct/SKILL.md
+```
+
+How to give the skill to the whole team, or to agents without skills, is described in the [guide for the
+program](cli/README.en.md#for-ai-agents).
 
 ## The Python package
 
@@ -205,6 +214,7 @@ The library, the package and the program are tested on Linux.
 | Document | What it covers |
 |---|---|
 | [The program `om-struct`](cli/README.en.md) | installation, commands, checking a module, AI agents |
+| [Skill for AI agents](skills/om-struct/SKILL.md) | when the agent asks the program, with which commands, how to read the answers |
 | [Guide for Python](python/README.en.md) | objects of the package, examples, common mistakes |
 | [Architecture](docs/architecture.en.md) | the rules of Odoo that the library follows, the API for Rust, known limits |
 | [Comparison with the real Odoo](tests/oracle/README.en.md) | how to run the comparison yourself |

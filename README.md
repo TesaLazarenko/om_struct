@@ -86,10 +86,19 @@ my_module: 1 problem in 1 fields and methods
 addons/my_module/models/sale.py:8  .product_uom: sale.order.line has no product_uom; similar: product_id, product_uom_id, product_type, product_uom_qty, product_uom_readonly
 ```
 
-**Для AI-агентів** є готовий [скіл](cli/README.md#для-ai-агентів): агент сам питає програму, перш ніж писати код, і
-перевіряє модуль після змін, а не вгадує назви полів.
-
 Установлення, усі команди й перевірку модуля описано в [посібнику для програми](cli/README.md).
+
+### AI-агенти
+
+Є готовий [скіл](skills/om-struct/SKILL.md): з ним агент сам питає програму, перш ніж писати код, і перевіряє модуль
+після змін, а не вгадує назви полів. Для Claude Code його встановлює ця команда:
+
+```bash
+curl -fL --create-dirs -o ~/.claude/skills/om-struct/SKILL.md https://raw.githubusercontent.com/TesaLazarenko/om_struct/main/skills/om-struct/SKILL.md
+```
+
+Як дати скіл усій команді або агентам, які не підтримують скілів, описано в [посібнику для
+програми](cli/README.md#для-ai-агентів).
 
 ## Пакет Python
 
@@ -201,6 +210,7 @@ flowchart LR
 | Документ | Про що |
 |---|---|
 | [Програма `om-struct`](cli/README.md) | установлення, команди, перевірка модуля, AI-агенти |
+| [Скіл для AI-агентів](skills/om-struct/SKILL.md) | коли агентові питати програму, якими командами, як читати відповіді |
 | [Посібник для Python](python/README.md) | об'єкти пакета, приклади, часті помилки |
 | [Архітектура](docs/architecture.md) | правила Odoo, які відтворює бібліотека, API для Rust, відомі межі |
 | [Звірка зі справжньою Odoo](tests/oracle/README.md) | як запустити порівняння в себе |

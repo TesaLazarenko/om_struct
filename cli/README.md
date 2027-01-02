@@ -230,11 +230,11 @@ never checked: tests, names of arguments in overrides, views and files of data e
 
 ## Для AI-агентів
 
-Є готовий [скіл](skills/om-struct/SKILL.md): з нього агент знає, що програма існує, коли її питати і як читати
+Є готовий [скіл](../skills/om-struct/SKILL.md): з нього агент знає, що програма існує, коли її питати і як читати
 відповіді. Для Claude Code встановіть його так:
 
 ```bash
-curl -fL --create-dirs -o ~/.claude/skills/om-struct/SKILL.md https://raw.githubusercontent.com/TesaLazarenko/om_struct/main/cli/skills/om-struct/SKILL.md
+curl -fL --create-dirs -o ~/.claude/skills/om-struct/SKILL.md https://raw.githubusercontent.com/TesaLazarenko/om_struct/main/skills/om-struct/SKILL.md
 ```
 
 Щоб скіл мала вся команда, покладіть файл у `.claude/skills/om-struct/` свого проєкту. Агентам, які не підтримують

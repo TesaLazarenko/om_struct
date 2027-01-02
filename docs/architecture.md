@@ -499,6 +499,7 @@ tests/
   oracle.rs        # порівняння, запускається окремо
 python/            # прив'язка: src/ (Rust), python/om_struct/ (пакет), tests/
 cli/               # програма om-struct: src/ (по файлу на команду, check/ з правилами), tests/
+skills/            # скіл om-struct для AI-агентів
 ```
 
 | Залежність | Навіщо |
