@@ -275,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "om_struct"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "csv-core",
  "hashbrown",
@@ -290,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "om_struct_cli"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "om_struct",
  "ruff_python_ast",
@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "om_struct_python"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "om_struct",
  "pyo3",

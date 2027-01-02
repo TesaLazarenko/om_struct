@@ -23,7 +23,7 @@
 віртуальному середовищі (`python3 -m venv venv && . venv/bin/activate`):
 
 ```bash
-pip install "https://github.com/TesaLazarenko/om_struct/releases/download/v0.5.1/om_struct-0.5.1-cp310-abi3-manylinux_2_17_$(uname -m).whl"
+pip install "https://github.com/TesaLazarenko/om_struct/releases/download/v0.5.2/om_struct-0.5.2-cp310-abi3-manylinux_2_17_$(uname -m).whl"
 ```
 
 Файли всіх версій лежать на сторінці [випусків](https://github.com/TesaLazarenko/om_struct/releases). Один файл
