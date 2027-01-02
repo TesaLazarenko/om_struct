@@ -1,6 +1,6 @@
 ---
 name: om-struct
-description: For Python code and access rights. Use BEFORE you write, fix, review or port Python code of an Odoo 17-20 module, however small the change, and again after it. Also for any question about Odoo models - which fields and methods a model has, who defines or overrides them, the order of super(), signatures - and about who has access - which groups may read, write or delete a model, which rules limit its records, who sees a field, with files and lines. The installed command om-struct answers from the sources of this very version, and om-struct check MODULE finds every field, method, model and group that does not exist, which grep misses. Typical signs - _inherit, super(), depends, compute, related, AttributeError, KeyError or Invalid field on a model, an upgrade to another version, ir.model.access.csv, ir.access.csv, ir.rule, res.groups, groups=, AccessError. Do NOT use it, not even check or a look-up of a field, when you change only XML views, JavaScript, CSS or other data files - it does not read them.
+description: For Python code and access rights of Odoo 17-20. Use BEFORE you write, fix, review or port Python code of a module, however small the change, and again after it - om-struct check MODULE finds every field, method, model and group that does not exist, which grep misses. Use it also INSTEAD of grep and reading files to show, explain or override the code of a method or field of a model - om-struct method MODEL NAME --code -m MODULE prints all its parts in the order of super(), from mixins too, as MODULE sees them through its depends. Also for any question about models - fields, methods, signatures, who overrides them - and about access - which groups, which rules, who sees a field. Typical signs - _inherit, super(), depends, compute, related, AttributeError, Invalid field, an upgrade, ir.model.access.csv, ir.access.csv, ir.rule, res.groups, groups=, AccessError. Do NOT use it, not even check or a look-up of a field, when you change only XML views, JavaScript, CSS or other data files - it does not read them.
 ---
 
 # om-struct
@@ -30,10 +30,12 @@ Run `om-struct help`: it is the full and current instruction.
 
 | Question | Command |
 |---|---|
+| Show or explain the code of a method, all parts in the order of `super()` | `om-struct method sale.order _action_confirm --code -m my_module` |
+| The code of a field and where its value comes from | `om-struct field sale.order amount_total --code -m my_module`, then the same for the method in its `compute` |
 | What is this field, who changes it? | `om-struct field sale.order partner_id` |
 | Where does this path lead? | `om-struct field sale.order partner_id.country_id.code` |
 | What do I override, what does `super()` call, with which arguments? | `om-struct method sale.order _action_confirm` |
-| The same with the code | add `--code`; only of one module: `--from sale_stock` |
+| The code of only one module | add `--from sale_stock` to `--code` |
 | All fields or methods of a model | `om-struct field sale.order`, `om-struct method sale.order` |
 | Which classes make the model? | `om-struct model sale.order` |
 | Who may do what with a model, which records, which fields? | `om-struct access sale.order` |
@@ -43,8 +45,9 @@ Run `om-struct help`: it is the full and current instruction.
 | I know only a part of the name | `om-struct find warehouse` |
 | Does my module use names that do not exist? Are its access rights right? | `om-struct check my_module` |
 
-Add `-m MODULE` with the module you are writing: the answer then has only what its `depends` really give. In the
-directory of a module that is the default.
+Always add `-m MODULE` with the module you are writing or asking about: the answer then has only what its `depends`
+really give. Without it, outside of the directory of a module, the answer has the code of all modules of Odoo, also of
+those that yours does not depend on.
 
 ## How to work
 
